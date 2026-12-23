@@ -118,7 +118,7 @@ def test_he_gets_past_his_first_read(normal):
 def test_blitzes_hurry_the_throw(normal):
     blitz = {"cover_1_blitz", "fire_zone", "cover_0"}
     hurried = mean(p.throw_time for p in thrown(normal) if p.coverage in blitz)
-    assert hurried < mean(p.throw_time for p in thrown(normal) if p.coverage not in blitz) - 0.3
+    assert hurried < mean(p.throw_time for p in thrown(normal) if p.coverage not in blitz) - 0.15     # less than it was: backs pick some of them up
 
 
 def test_man_coverage_is_tighter_than_zone(normal):

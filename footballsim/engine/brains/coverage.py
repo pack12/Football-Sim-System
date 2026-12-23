@@ -10,6 +10,7 @@ from ..resolvers.movement import arrival_time, top_speed
 from ..resolvers.passing import fly
 from ..state import Cue, CueKind
 from ..view import PlayerView, SeenAgent
+from ..weapons import Hook
 from .defender import DefenderBrain
 
 
@@ -32,7 +33,7 @@ class ManCoverageBrain(DefenderBrain):
         if cue.kind is CueKind.ROUTE_BREAK:
             eyes = 0.65 * r.skill("man_coverage") + 0.35 * r.awareness
             delay = 0.62 - 0.0046 * eyes - 0.0006 * (self.tendency("gamble") - 50)
-            return max(0.08, self.rng.gauss(delay * MAN_EYES, 0.04)) + (0.3 if fooled else 0.0)
+            return max(0.04, self.bend(Hook.BREAK_DELAY, self.rng.gauss(delay * MAN_EYES, 0.04))) + (0.3 if fooled else 0.0)
         if cue.kind is CueKind.BALL_THROWN:
             # His eyes are on the receiver, so he often learns from the receiver's reaction.
             return max(0.1, self.rng.gauss(0.62 - 0.004 * r.awareness, 0.12))
@@ -44,6 +45,8 @@ class ManCoverageBrain(DefenderBrain):
             return True
         if cue.kind is CueKind.HANDOFF:
             return self._bites_on_run(0.12)
+        if self.bend(Hook.NEVER_FOOLED, 0.0):
+            return False
         chance = 0.4 + 0.005 * (self.tendency("gamble") - 50) - 0.006 * (self.ratings.awareness - 70)
         return self.rng.random() < clamp(chance, 0.05, 0.95)
 

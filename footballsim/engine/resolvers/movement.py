@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 from ..actions import MoveAction
+from ..assignments import ManCoverage
 from ..geometry import Vec2, angle_between, clamp
 from ..players import Ratings
 from ..state import PlayState
+from ..weapons import Hook, bend, has
 
 SPEED_TIME_CONSTANT = 0.8       # seconds; about 4.6 s over 40 yards at 85 speed
 BODY_GAP = 0.6                  # closest two players' centers can get
@@ -64,10 +67,17 @@ class MovementModel:
     TURN_RATE = 7.5     # radians per second, so flipping the hips takes about 0.4 s
 
     def resolve(self, state: PlayState, dt: float) -> None:
+        smothered = self._smothered(state)
         for agent in state.agents.values():
             move, r = agent.move, agent.effective_ratings
             if move is None or state.block_with(agent.id):      # BlockModel moves those
                 continue
+            quick = 1.0
+            if agent.player.weapon:
+                r = replace(r, speed=bend(state, agent, Hook.SPEED, r.speed))
+                quick = bend(state, agent, Hook.BURST, 1.0)
+            if agent.id in smothered:
+                r = replace(r, speed=r.speed + smothered[agent.id], agility=r.agility + smothered[agent.id])
             wanted = wanted_velocity(agent.position, move, top_speed(r))
             agent.facing = self._turn(agent.facing, move.face or wanted, dt)
             wanted = wanted.limited(top_speed(r) * facing_factor(agent.facing, wanted))
@@ -80,9 +90,20 @@ class MovementModel:
             if state.tackle and agent.id in (state.carrier_id, *state.tackle.tackler_ids):
                 wanted = wanted * WRAPPED_SPEED
             before = agent.velocity
-            agent.velocity = next_velocity(before, wanted, r, dt)
+            agent.velocity = next_velocity(before, wanted, r, dt * quick)
             agent.position = agent.position + (before + agent.velocity) * (dt / 2)
         self._separate(state)
+
+    @staticmethod
+    def _smothered(state: PlayState) -> dict[str, float]:
+        """Receivers an Eraser is running with, and what it costs them."""
+        out = {}
+        for d in state.agents.values():
+            if d.player.weapon and has(d.player, Hook.SMOTHER) and isinstance(d.assignment, ManCoverage) and not state.running:
+                man = state.agents[d.assignment.receiver_id]
+                if (man.position - d.position).length < 3.5:
+                    out[man.id] = bend(state, d, Hook.SMOTHER, 0.0)
+        return out
 
     def _turn(self, facing: Vec2, toward: Vec2, dt: float) -> Vec2:
         if toward.length < 0.3:

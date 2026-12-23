@@ -107,6 +107,12 @@ class ClimbAction:
 
 
 @dataclass(frozen=True)
+class StayInAction:
+    """A back gives up his route to block a blitz."""
+    rusher_id: str
+
+
+@dataclass(frozen=True)
 class HandoffAction:
     to_player: str
 
@@ -150,4 +156,4 @@ class EvadeAction:
     kind: Evade
 
 
-Action = KickAction | FairCatchAction | HandoffAction | FakeHandoffAction | ScrambleAction | TackleAction | EvadeAction | RushMoveAction | PassSetAction | ClimbAction | MoveAction | ReleaseAction | PressAction | ThrowAction | ThrowAwayAction | CatchAction
+Action = StayInAction | KickAction | FairCatchAction | HandoffAction | FakeHandoffAction | ScrambleAction | TackleAction | EvadeAction | RushMoveAction | PassSetAction | ClimbAction | MoveAction | ReleaseAction | PressAction | ThrowAction | ThrowAwayAction | CatchAction

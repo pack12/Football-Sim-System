@@ -11,6 +11,7 @@ import random
 from ..assignments import PassRush, Route, RunBlock
 from ..geometry import Vec2, angle_between, clamp
 from ..state import BlockEngagement, DisabledReason, PlayerAgent, PlayState, Side
+from ..weapons import Hook, bend, has
 from .fouls import FoulModel
 
 CONTACT_RANGE = 1.15
@@ -46,7 +47,8 @@ class RunBlockModel:
             if self._can_block(state, blocker):
                 self._try_contact(state, blocker, ball)
         for block in [b for b in state.blocks if b.run]:
-            self._fight(state, block, ball, dt)
+            if any(b is block for b in state.blocks):       # Domino may just have ended it
+                self._fight(state, block, ball, dt)
         for block in state.blocks:
             # On the tick they meet, both men have already moved under their own power.
             if block.run and block.started_at < state.time:
@@ -88,13 +90,17 @@ class RunBlockModel:
         if isinstance(blocker.assignment, Route) or state.returning:
             rate += 45
         if len(block.blocker_ids) > 1:
-            rate -= 32
+            rate -= bend(state, d, Hook.DOUBLE_HELP, 32)
+        elif has(d.player, Hook.BLOCK):
+            rate += bend(state, d, Hook.BLOCK, 0.0, blocker)
         if state.running:
             if ball.position.x > d.position.x + 1.0:
                 rate += 90      # the ball is past him, so the blocker has to let him go
             elif (ball.position - d.position).length < 2.5:
                 rate += 18
         block.leverage = max(0.0, block.leverage + rate * dt + self.rng.gauss(0, 30 * math.sqrt(dt)))
+        if block.leverage < 15 and state.time > block.started_at + 0.2 and self._flattened(state, block, d):
+            return
         if block.leverage < 100:
             return
         near = (ball.position - d.position).length < 4 and ball.position.x < d.position.x + 1
@@ -105,6 +111,24 @@ class RunBlockModel:
         for id in block.blocker_ids:
             state.disable(state.agents[id], 0.4, DisabledReason.OFF_BALANCE)
         state.log.add(state.time, "shed_block", rusher=d.id, blocker=blocker.id)
+
+    @staticmethod
+    def _flattened(state: PlayState, block: BlockEngagement, d: PlayerAgent) -> bool:
+        """Only Domino puts a man on his back, and the man behind goes down with him."""
+        for id in block.blocker_ids:
+            blocker = state.agents[id]
+            if blocker.player.weapon == "Domino" and bend(state, blocker, Hook.DRIVE, 0.0, d):
+                state.blocks.remove(block)
+                near = [o for o in state.opponents(blocker) if o is not d and state.time >= o.disabled_until
+                        and (o.position - d.position).length < 4.5]
+                fall = [d, *sorted(near, key=lambda o: (o.position - d.position).length)[:1]]
+                for man in fall:
+                    state.disable(man, 1.4, DisabledReason.OFF_BALANCE)
+                    if other := state.block_with(man.id):
+                        state.blocks.remove(other)
+                state.log.add(state.time, "flattened", blocker=id, player=d.id)
+                return True
+        return False
 
     USE_FITS = True
 
@@ -128,6 +152,8 @@ class RunBlockModel:
         d, lead = state.agents[block.rusher_id], state.agents[block.blocker_ids[0]]
         free = block.leverage / 100
         drive = clamp(1.3 - 0.03 * shed_edge(d, lead) - PUSH * block.fit, -0.6, 3.2) + 0.9 * (len(block.blocker_ids) - 1)
+        if has(d.player, Hook.DRIVE):
+            drive = bend(state, d, Hook.DRIVE, drive, lead)
         shove = ((d.position - lead.position).unit() + Vec2(0.8, 0)).unit()
         fight = (RunBlockModel._leverage_point(state, d, ball) - d.position).unit()
         wanted = shove * (drive * (1 - 0.7 * free)) + fight * (2.6 * free)

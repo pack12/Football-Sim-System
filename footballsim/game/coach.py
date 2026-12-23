@@ -15,8 +15,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from ..engine.geometry import clamp
-from ..engine.playbook import CONCEPTS, COVERAGES, RUNS
+from ..engine.players import Player
+from ..engine.playbook import (BASE, CONCEPTS, COVERAGES, FRONT_SPOTS, LINE_SPOTS, RUNS, SKILL_SPOTS)
 from ..engine.resolvers.kicking import field_goal_chance
+from ..engine.weapons import CATALOG
 from .state import GameState
 
 TABLE = Path(__file__).with_name("matchups.json")
@@ -229,6 +231,14 @@ class DefenseCall:
     stunt: str | None = None
 
 
+def weigh(likes: dict[str, float], worth: dict[str, float]) -> dict[str, float]:
+    """Chances for a choice: how much he likes each call, times e to the power of what it is worth to him. Measured
+    from the best one, because in the last seconds the worths run into the thousands, and then all of them would
+    become zero, or too big to count."""
+    best = max((worth[c] for c, like in likes.items() if like > 0), default=0.0)
+    return {c: like * math.exp(max(-700.0, worth[c] - best)) if like > 0 else 0.0 for c, like in likes.items()}
+
+
 class CoachAI:
     """Runs one game, thinking as his coach."""
     TOUCH = 0.55            # points of value that make a call about three times as likely
@@ -237,10 +247,38 @@ class CoachAI:
                  accuracy: float = 77):
         self.coach, self.rng, self.evaluator = coach, rng, evaluator
         self.leg, self.accuracy = leg, accuracy
+        self.against: dict[str, dict[str, float]] = {"offense": {}, "defense": {}}     # call -> how much more he likes it
+        self.double: str | None = None      # a lineman he always sends help against
+        self.stunts = 0.2
         # A flexible coach trusts what he has seen today sooner.
         weight = 26 - 0.2 * coach.skill.adaptability + 0.15 * (coach.personality.stubbornness - 50)
         self.their_offense = OpponentModel(CALLS, max(5.0, weight))
         self.their_defense = OpponentModel({c: k.usage for c, k in COVERAGES.items()}, max(5.0, weight))
+
+    def plan_for_weapons(self, opponent: dict[str, Player]) -> None:
+        """Everyone knows who has a Weapon. weapons.json says how to answer each."""
+        for spot in (*FRONT_SPOTS, *BASE, "QB", *SKILL_SPOTS, *LINE_SPOTS):
+            man = opponent.get(spot)
+            if man is None or man.weapon is None:
+                continue
+            answers = CATALOG.get(man.weapon).answers
+            for side in ("offense", "defense"):
+                for call, k in answers.get(side, {}).items():
+                    self.against[side][call] = self.against[side].get(call, 1.0) * k
+            if answers.get("double") and spot in FRONT_SPOTS:
+                self.double = spot
+            self.stunts = max(self.stunts, answers.get("stunt", 0.0))
+
+    def adjust(self, s: GameState, call: str, mine: DefenseCall) -> DefenseCall:
+        """A Puppet Master has told him the play. This is the one place a coach knows the other side's
+        call (design rule 8), and he gets one change."""
+        grid = self.evaluator.grid(s, SNAP_TO_SNAP["normal"])[call]
+        # Any good answer will do. Always the same one would be easy to see coming.
+        good = {c: COVERAGES[c].usage for c, v in grid.items() if grid[mine.coverage] - v > 0.15}
+        if not good:
+            return mine
+        better = weigh(good, {c: -grid[c] / 0.6 for c in good})
+        return DefenseCall(self.rng.choices(list(better), list(better.values()))[0], mine.press, mine.stunt)
 
     # --- offense ----------------------------------------------------------
 
@@ -259,7 +297,7 @@ class CoachAI:
         grid = self.evaluator.grid(s, SNAP_TO_SNAP[tempo])
         lean = 2 ** (4 * (self.coach.philosophy.run_pass_balance - 0.5))
         lean *= RUN_LEAN[bucket(s)]
-        scores = {}
+        likes, worth = {}, {}
         for call, usage in CALLS.items():
             value = sum(guess[c] * v for c, v in grid[call].items())
             # Behind with seconds left, a run that stays in bounds ends the game.
@@ -267,10 +305,19 @@ class CoachAI:
             like = usage * (0.0 if late and call in RUNS else lean if call in RUNS else 1.0)
             if call in self.coach.philosophy.favorite_concepts:
                 like *= 1.6
-            scores[call] = like * math.exp(self._judge(s, value) / self._touch())
+            like *= self.against["offense"].get(call, 1.0)
+            likes[call], worth[call] = like, self._judge(s, value) / self._touch()
+        scores = weigh(likes, worth)
         name = self.rng.choices(list(scores), list(scores.values()))[0]
         return OffensiveCall("run" if name in RUNS else "pass", name, self.rng.choice((1.0, -1.0)),
-                             "RE" if name in CONCEPTS and self.rng.random() < 0.15 else None, tempo)
+                             self._help(name), tempo)
+
+    def _help(self, name: str) -> str | None:
+        """Which rusher gets two men."""
+        if name not in CONCEPTS:
+            return None
+        chance = 0.9 if self.double else 0.15
+        return (self.double or "RE") if self.rng.random() < chance else None
 
     def _judge(self, s: GameState, value: float) -> float:
         """What he thinks it is worth: skill makes him less wrong, composure keeps him so late on."""
@@ -373,16 +420,18 @@ class CoachAI:
     def call_defense(self, s: GameState) -> DefenseCall:
         guess = self.their_offense.predict(bucket(s))
         grid = self.evaluator.grid(s, SNAP_TO_SNAP["normal"])
-        scores = {}
+        likes, worth = {}, {}
         for coverage, call in COVERAGES.items():
             value = -sum(p * grid[c][coverage] for c, p in guess.items())
             like = call.usage
             if coverage in BLITZES:
                 like *= 2 ** (4 * (self.coach.philosophy.blitz_rate - 0.5)
                               + 0.012 * (self.coach.personality.aggression - 50))
-            scores[coverage] = like * math.exp(self._judge(s, value) / self._touch())
+            like *= self.against["defense"].get(coverage, 1.0)
+            likes[coverage], worth[coverage] = like, self._judge(s, value) / self._touch()
+        scores = weigh(likes, worth)
         name = self.rng.choices(list(scores), list(scores.values()))[0]
-        stunt = self.rng.choice(("tackle_end", "end_tackle")) if self.rng.random() < 0.2 else None
+        stunt = self.rng.choice(("tackle_end", "end_tackle")) if self.rng.random() < self.stunts else None
         return DefenseCall(name, self.rng.random() < 0.35, stunt)
 
     # --- everything else --------------------------------------------------

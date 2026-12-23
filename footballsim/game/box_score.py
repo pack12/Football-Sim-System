@@ -149,23 +149,23 @@ def situation(s: GameState, names: tuple[str, str]) -> str:
     return f"{ORDINAL[s.down]} and {'goal' if goal else max(1, round(s.distance))} at {spot_name(s, names, s.offense, s.ball_on)}"
 
 
-def outcome(p: PlayRecord, names: tuple[str, str]) -> str:
-    """What happened, without the clock, the situation or the score."""
+def outcome(p: PlayRecord, names: tuple[str, str], who=lambda play_id: play_id) -> str:
+    """What happened, without the clock, the situation or the score. `who` names a player in the play."""
     b, a = p.before, p.after
     them = names[b.defense]
     text = p.kind.replace("_", " ")
     ends = p.log.end_reason if p.log else ""
     if p.kind == "foul":
-        text = f"{p.foul.replace('_', ' ')} on {p.foul_on}"
+        text = f"{p.foul.replace('_', ' ')} on {who(p.foul_on)}"
     elif p.kind in ("pass", "run"):
         what, yards = what_happened(p)
         gain = f"{abs(round(yards))} yard{'s' if abs(round(yards)) != 1 else ''}"
         gain = f"loses {gain}" if round(yards) < 0 else "no gain" if round(yards) == 0 else gain
         target = p.log.first("throw")
-        text = {"run": f"RB runs {p.call.replace('_', ' ')}, {gain}", "scramble": f"QB scrambles, {gain}",
-                "sack": f"QB sacked, {gain}", "interception": "QB intercepted",
-                "incomplete": f"QB incomplete{' to ' + target.data['target'] if target else ', thrown away'}",
-                "complete": f"QB to {p.log.first('catch').data['player'] if p.log.first('catch') else ''}, {gain}"}[what]
+        text = {"run": f"{who('RB')} runs {p.call.replace('_', ' ')}, {gain}", "scramble": f"{who('QB')} scrambles, {gain}",
+                "sack": f"{who('QB')} sacked, {gain}", "interception": f"{who('QB')} intercepted by {who(p.log.first('interception').data['player'])}" if p.log.first("interception") else "",
+                "incomplete": f"{who('QB')} incomplete{' to ' + who(target.data['target']) if target else ', thrown away'}",
+                "complete": f"{who('QB')} to {who(p.log.first('catch').data['player']) if p.log.first('catch') else ''}, {gain}"}[what]
         if len(p.log.possession_changes) % 2 and what != "interception":
             text += f", fumble recovered by {them}"
     elif p.kind in ("kickoff", "onside"):
@@ -178,6 +178,8 @@ def outcome(p: PlayRecord, names: tuple[str, str]) -> str:
         text = f"punt, {ends.replace('_', ' ')}" if ends in ("fair_catch", "downed", "touchback") else "punt"
         if p.log.first("kick_blocked"):
             text = "punt blocked"
+        elif p.log.first("muff"):
+            text = f"punt, dropped by {who(p.log.first('muff').data['player'])} and recovered by {names[a.offense]}"
     elif p.kind == "field_goal":
         text = f"{round(117 - b.ball_on)} yard field goal {'good' if ends == 'field_goal' else 'blocked' if p.log.first('kick_blocked') else 'missed'}"
     elif p.kind == "extra_point":
@@ -190,17 +192,17 @@ def outcome(p: PlayRecord, names: tuple[str, str]) -> str:
         elif a.score[team] - b.score[team] == 2 and p.kind != "two_point":
             text += f". Safety, {names[team]}"
     if p.foul and p.kind != "foul":
-        text += f" ({p.foul.replace('_', ' ')} on {p.foul_on}, {'accepted' if p.accepted else 'declined'})"
+        text += f" ({p.foul.replace('_', ' ')} on {who(p.foul_on)}, {'accepted' if p.accepted else 'declined'})"
     if p.timeout is not None:
         text += f" [timeout {names[p.timeout]}]"
     return text
 
 
-def describe(p: PlayRecord, names: tuple[str, str]) -> str:
+def describe(p: PlayRecord, names: tuple[str, str], who=lambda play_id: play_id) -> str:
     """One line of play-by-play."""
     b, a = p.before, p.after
     clock = f"{'OT' if b.quarter == 5 else f'Q{b.quarter}'} {int(b.clock) // 60}:{int(b.clock) % 60:02d}"
-    where, text = situation(b, names), outcome(p, names)
+    where, text = situation(b, names), outcome(p, names, who)
     score = f"{names[0]} {a.score[0]}, {names[1]} {a.score[1]}" if a.score != b.score else ""
     return f"{clock}  {names[b.offense]}: {where + ', ' if where else ''}{text}{'. ' + score if score else ''}"
 
@@ -228,3 +230,58 @@ def box_score(game: Game) -> str:
            f"{'':<14}{names[0]:>32}{names[1]:>32}"]
     out += [f"{label:<14}{home:>32}{away:>32}" for label, home, away in stat_rows(*tally(game))]
     return "\n".join(out)
+
+
+# --- players --------------------------------------------------------------
+
+def credits(game: Game, p: PlayRecord) -> list[tuple[int, str, str, float]]:
+    """(team, depth chart spot, statistic, amount) for everyone who earned something on a play."""
+    out: list[tuple[int, str, str, float]] = []
+    if not p.log or p.kind not in ("pass", "run", "field_goal", "extra_point") or nullified(p):
+        return out
+
+    def give(play_id: str, **stats: float) -> None:
+        team, spot, _ = game.player(p, play_id)
+        out.extend((team, spot, k, v) for k, v in stats.items() if v)
+
+    log, b, a = p.log, p.before, p.after
+    scored = a.score[b.offense] - b.score[b.offense]
+    if p.kind in ("field_goal", "extra_point"):
+        give("K", **({"fg_tried": 1, "fg_made": scored == 3} if p.kind == "field_goal" else {"xp_made": scored == 1}))
+        return out
+    what, yards = what_happened(p)
+    yards = round(yards)
+    if what in ("run", "scramble"):
+        give("RB" if what == "run" else "QB", carries=1, rush_yards=yards, rush_td=scored == 6)
+    elif what == "sack":
+        give("QB", sacked=1)
+    else:
+        give("QB", attempts=1, completions=what == "complete", pass_yards=yards if what == "complete" else 0,
+             pass_td=what == "complete" and scored == 6, thrown_away=what == "interception")
+        if throw := log.first("throw"):
+            give(throw.data["target"], targets=1)
+        if what == "complete":
+            give(log.first("catch").data["player"], catches=1, catch_yards=yards, catch_td=scored == 6)
+        if what == "interception":
+            give(log.first("interception").data["player"], interceptions=1)
+    if what == "sack" and not log.first("sack") and (loose := log.first("fumble")):
+        give(loose.data["by"], sacks=1)         # he knocked it out before the quarterback was down
+    for e in log.events:
+        if e.kind == "tackled":
+            give(e.data["player"], tackles=1)
+        elif e.kind == "sack":
+            give(e.data["rusher"], tackles=1, sacks=1)
+        elif e.kind == "broken_up":
+            team, _, _ = game.player(p, e.data["player"])
+            if team == b.defense:
+                give(e.data["player"], broken_up=1)
+    return out
+
+
+def player_stats(game: Game) -> dict[tuple[int, str], Counter]:
+    """(team, spot) -> totals for the game."""
+    out: dict[tuple[int, str], Counter] = defaultdict(Counter)
+    for p in game.plays:
+        for team, spot, stat, amount in credits(game, p):
+            out[team, spot][stat] += amount
+    return out

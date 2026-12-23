@@ -102,6 +102,22 @@ class Player:
     tendencies: PlayerTendencies
     body: Body = Body()
     morale: float = 50.0  # 50 is normal; becomes the Morale class in the management layer
+    # The rest is only for the league. The engine never reads it.
+    id: int = 0
+    age: int = 25
+    number: int = 0
+    weapon: str | None = None       # a name in weapons.json
+
+    @property
+    def seasons(self) -> int:
+        """Years in the league. Most players arrive at 22."""
+        return max(0, self.age - 22)
+
+    @property
+    def short_name(self) -> str:
+        """J. Bell. Made-up teams outside a league only have a position for a name."""
+        first, _, last = self.name.partition(" ")
+        return f"{first[0]}. {last}" if last else self.name
 
 
 @dataclass

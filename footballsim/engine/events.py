@@ -52,6 +52,7 @@ class EventLog:
     frames: list[Frame] = field(default_factory=list)
     fouls: list[Foul] = field(default_factory=list)
     possession_changes: list[PossessionChange] = field(default_factory=list)
+    weapon_events: dict[str, str] = field(default_factory=dict)     # who used one, and which
     turned: bool = False        # the ball is going the other way right now
     end_reason: str | None = None
     end_time: float = 0.0

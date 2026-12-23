@@ -8,13 +8,14 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, replace
 
-from .assignments import Dropback
+from .assignments import Dropback, ZoneCoverage
 from .geometry import Vec2, clamp
 from .players import Position
 from .resolvers.movement import arrival_time
 from .resolvers.passing import CATCH_HEIGHT, GRAVITY, RELEASE_HEIGHT, catch_point
 from .schedule import RouteSchedule
 from .state import Ball, BallStatus, CueKind, PlayerAgent, PlayState, Side
+from .weapons import Hook, has, own
 
 ASSUMED_TOP_SPEED = 10.2
 
@@ -67,6 +68,7 @@ class RouteKnowledge:
     """The offense's own timing, known only to the quarterback."""
     schedule: RouteSchedule
     time_behind: float
+    trust: float = 0.0          # he throws it up to a man who always comes down with it
 
 
 @dataclass(frozen=True)
@@ -125,6 +127,7 @@ class ViewBuilder:
         self.schedules = schedules
         self._tracking: dict[str, Vec2] = {}
         self._seen: tuple[float, dict[str, SeenAgent]] = (-1.0, {})
+        self._past: list[dict[str, SeenAgent]] = []     # everybody at every step so far
         self._misjudgment: dict[str, dict[str, float]] = {}
 
     def build(self, agent: PlayerAgent, state: PlayState) -> PlayerView:
@@ -138,7 +141,7 @@ class ViewBuilder:
             any(c.kind is CueKind.BALL_THROWN for c in noticed)
         known = {}
         if is_qb:
-            known = {id: RouteKnowledge(s, state.agents[id].time_behind)
+            known = {id: RouteKnowledge(s, state.agents[id].time_behind, own(state.agents[id].player, Hook.TRUST, 0.0))
                      for id, s in self.schedules.items()}
         return PlayerView(
             time=now, line=state.line,
@@ -167,12 +170,14 @@ class ViewBuilder:
             self._seen = (state.time, {
                 a.id: SeenAgent(a.id, a.side, a.position, a.velocity, a.player.position, a.facing,
                                 state.block_with(a.id) is not None) for a in state.agents.values()})
+            self._past.append(self._seen[1])
         return self._seen[1]
 
     def _look(self, viewer: PlayerAgent, state: PlayState) -> tuple[SeenAgent, ...]:
         """Until he notices a break, a defender still thinks the receiver is running the
         way he was before it. This is where separation comes from."""
         copies = self._copies(state)
+        copies = self._bent(viewer, state, copies)
         stale: dict[str, Vec2] = {}
         for cue in state.cues:
             source = cue.source_id
@@ -187,6 +192,18 @@ class ViewBuilder:
                          for id, c in copies.items() if id != viewer.id)
         return tuple(c for id, c in copies.items() if id != viewer.id)
 
+    def _bent(self, viewer: PlayerAgent, state: PlayState, copies: dict[str, SeenAgent]) -> dict[str, SeenAgent]:
+        """Phantom is not there for a passer. Ghost is where he was a second ago for a zone defender."""
+        if isinstance(viewer.assignment, Dropback):
+            hidden = [a.id for a in state.opponents(viewer) if a.player.weapon and has(a.player, Hook.UNSEEN)]
+            return {id: c for id, c in copies.items() if id not in hidden} if hidden else copies
+        if isinstance(viewer.assignment, ZoneCoverage) and state.ball.status is BallStatus.HELD and not state.running:
+            for a in state.opponents(viewer):
+                if a.player.weapon and has(a.player, Hook.SEEN_LATE):
+                    steps = round(own(a.player, Hook.SEEN_LATE, 0.0) / 0.1)
+                    copies = copies | {a.id: self._past[max(0, len(self._past) - 1 - steps)][a.id]}
+        return copies
+
     def _ball_estimate(self, agent: PlayerAgent, state: PlayState) -> tuple[Vec2, float]:
         spot, eta = catch_point(state.ball)
         if agent.id not in self._tracking:
@@ -199,6 +216,6 @@ class ViewBuilder:
 
     def _misjudge(self, qb: PlayerAgent) -> dict[str, float]:
         if qb.id not in self._misjudgment:
-            spread = 0.2 + 0.018 * (100 - qb.effective_ratings.awareness)
+            spread = own(qb.player, Hook.DOUBT, 0.2 + 0.018 * (100 - qb.effective_ratings.awareness))
             self._misjudgment[qb.id] = {id: self.rng.gauss(0, spread) for id in self.schedules}
         return self._misjudgment[qb.id]

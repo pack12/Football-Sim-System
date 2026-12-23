@@ -61,8 +61,9 @@ def read_ending(log: EventLog) -> Ending:
 
 
 class RulesEngine:
-    def __init__(self, ruleset: Ruleset | None = None):
+    def __init__(self, ruleset: Ruleset | None = None, must_win: bool = False):
         self.rules = ruleset or Ruleset()
+        self.must_win = must_win        # in the playoffs overtime goes on until somebody wins
 
     # --- a play from scrimmage --------------------------------------------
 
@@ -251,6 +252,8 @@ class RulesEngine:
             return self._kickoff_next(state.but(quarter=3, clock=QUARTER, timeouts=(3, 3)), 1 - state.opening_kick)
         if state.quarter == 4 and state.score[0] == state.score[1]:
             return state.but(quarter=5, clock=OVERTIME, timeouts=(2, 2), phase="coin_toss")
+        if state.quarter == 5 and self.must_win and state.score[0] == state.score[1]:
+            return state.but(clock=OVERTIME, timeouts=(2, 2))       # play on from here
         return state.but(phase="over", clock=0.0)
 
     @staticmethod

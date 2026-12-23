@@ -10,6 +10,7 @@ from ..resolvers.movement import SPEED_TIME_CONSTANT, arrival_time, top_speed
 from ..players import Position
 from ..state import CueKind
 from ..view import ASSUMED_TOP_SPEED, PlayerView, SeenAgent
+from ..weapons import Hook
 from .base import Brain
 
 
@@ -30,6 +31,14 @@ class DefenderBrain(Brain):
         # When he trusts what the linemen are telling him.
         self.key_time = max(0.25, self.rng.gauss(0.85 - 0.005 * self.ratings.awareness, 0.12))
 
+    def arm(self, player, is_run: bool) -> None:
+        super().arm(player, is_run)
+        self.knows = is_run if self.bend(Hook.READS_MINDS, 0.0) else None
+        if self.knows:
+            self.key_time = 0.1
+
+    knows: bool | None = None       # run or pass, for a Mind Reader
+
     def react(self, view: PlayerView) -> Action | None:
         """None means nothing has happened yet, so keep doing your job."""
         handoff = view.noticed(CueKind.HANDOFF)
@@ -44,6 +53,9 @@ class DefenderBrain(Brain):
             return MoveAction(Vec2(max(back.x, view.line + 0.5), back.y))
         if not handoff and view.time > self.key_time and self._reads_run(view):
             back = next((a for a in view.visible_agents if a.role is Position.RB), None)
+            if back and self.knows:     # he is on his way while the others are still reading
+                soon = back.position + back.velocity * 0.7
+                return MoveAction(Vec2(view.line + 1.5, soon.y))
             if back:
                 # Over his gap if he has one, otherwise with the back.
                 fit = self._fit()
@@ -55,6 +67,8 @@ class DefenderBrain(Brain):
 
     def _reads_run(self, view: PlayerView) -> bool:
         """Linemen firing out or pulling, instead of setting back, means run, for a man close enough to care."""
+        if self.knows is not None:
+            return self.knows
         me = view.me.position
         if me.x > view.line + 9 or abs(me.y - view.agent(view.passer_id).position.y) > 8:
             return False
@@ -69,6 +83,8 @@ class DefenderBrain(Brain):
         return signs >= 3
 
     def _bites_on_run(self, chance: float) -> bool:
+        if self.knows is not None:
+            return False
         return self.rng.random() < clamp(
             chance * self.BITE + 0.005 * (self.tendency("gamble") - 50) - 0.007 * (self.ratings.awareness - 74),
             0.03, 0.97)

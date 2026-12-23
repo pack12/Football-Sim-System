@@ -1,10 +1,10 @@
 """Running routes and catching."""
 from __future__ import annotations
 
-from ..actions import Action, MoveAction, Release, ReleaseAction
-from ..assignments import Route
+from ..actions import Action, MoveAction, Release, ReleaseAction, StayInAction
+from ..assignments import CHECKS_FIRST, LOOK, Route
 from ..geometry import Vec2
-from ..players import ReceiverTendencies
+from ..players import Position, ReceiverTendencies
 from ..schedule import route_move
 from ..state import Cue, CueKind
 from ..view import PlayerView
@@ -21,6 +21,7 @@ class ReceiverBrain(Brain):
         super().__init__(*args)
         self.release: Release | None = None
         self.side = 0.0
+        self.spots_at: float | None = None     # when a back will have seen a blitz coming
 
     def notice_delay(self, cue: Cue, fooled: bool) -> float:
         if cue.kind is CueKind.SNAP:    # he knows the count
@@ -34,6 +35,10 @@ class ReceiverBrain(Brain):
             if self.release is None and self._pressed(view):
                 return self._choose_release()
             return MoveAction(me.position, 0.0)
+        if view.time < 1.1 and self.assignment.name in CHECKS_FIRST and (blitz := self._blitz(view)):
+            return StayInAction(blitz)
+        if view.time < LOOK and self.assignment.name in CHECKS_FIRST:
+            return MoveAction(me.position, 0.0, face=Vec2(1, 0))
         if view.running:
             man = most_dangerous(view)
             return MoveAction(cut_off(view, man)) if man else MoveAction(me.position + Vec2(4, 0), 0.6)
@@ -45,6 +50,18 @@ class ReceiverBrain(Brain):
             stem = route.points[0].position.y
             return MoveAction(Vec2(view.line + 2.2, stem + self.side * 0.8))
         return route_move(route, me.route_index, me.position, self.ratings)
+
+    def _blitz(self, view: PlayerView) -> str | None:
+        """Somebody who does not usually rush, coming free."""
+        me = view.me.position
+        loose = [a for a in view.visible_agents if a.role in (Position.LB, Position.S, Position.CB) and not a.blocked
+                 and a.velocity.x < -1.8 and a.position.x < view.line + 3.0 and abs(a.position.y - me.y) < 6.5]
+        if me.x > view.line - 1.5 or not loose:
+            return None
+        if self.spots_at is None:
+            self.spots_at = view.time + max(0.05, self.rng.gauss(0.40 - 0.004 * self.ratings.awareness, 0.12))
+        near = min(loose, key=lambda a: (a.position - me).length)
+        return near.id if view.time >= self.spots_at else None
 
     def _is_mine(self, view: PlayerView) -> bool:
         """He is the receiver whose path meets the ball."""

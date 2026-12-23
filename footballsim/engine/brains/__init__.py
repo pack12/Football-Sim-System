@@ -26,4 +26,6 @@ def make_brain(assignment: Assignment, id, ratings, tendencies, rng, memory) -> 
 
 def carrier_brain(old: Brain) -> CarrierBrain:
     """The same player, now running with the ball."""
-    return CarrierBrain(old.id, old.ratings, old.tendencies, old.assignment, old.rng, old.memory)
+    brain = CarrierBrain(old.id, old.ratings, old.tendencies, old.assignment, old.rng, old.memory)
+    brain.player = old.player
+    return brain

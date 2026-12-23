@@ -13,6 +13,7 @@ from ..resolvers.movement import top_speed
 from ..resolvers.passing import GRAVITY
 from ..state import Cue
 from ..view import PlayerView
+from ..weapons import Hook
 from .base import Brain
 from .carrier import free_run, nearest_defenders
 
@@ -93,7 +94,7 @@ class QBBrain(Brain):
             if len(reads) == 1:
                 if waited > 1.5:
                     return ThrowAwayAction()
-            elif view.time - self.read_since >= self.DWELL + 0.004 * (75 - self.ratings.awareness):
+            elif view.time - self.read_since >= self.bend(Hook.DWELL, self.DWELL + 0.004 * (75 - self.ratings.awareness)):
                 self.read = (self.read + 1) % len(reads)
                 self.read_since = 0.0
         elif len(reads) > 1 and waited < -0.4 and self.read > 0 and view.time > 1.5:
@@ -131,11 +132,11 @@ class QBBrain(Brain):
                                          off_path * 0.6 if aware else Vec2())
         if throw is None:
             return None, 0.0
-        looks = view.apparent_openness(target, throw.target_point, flight)
+        looks = view.apparent_openness(target, throw.target_point, flight) + known.trust
         if len(self.assignment.reads) > 1:      # the longer it hangs, the more can go wrong
             looks -= 0.8 * max(0.0, flight - 1.0)
             if self.felt_at is None:        # but it pays more, when there is time for it
-                looks += self.DEEP * max(0.0, throw.target_point.x - view.line - 15)
+                looks += self.bend(Hook.DEEP_TASTE, self.DEEP) * max(0.0, throw.target_point.x - view.line - 15)
         return throw, looks
 
     # --- pressure ---------------------------------------------------------
@@ -150,7 +151,7 @@ class QBBrain(Brain):
             self.felt_at = None
             return False
         if self.felt_at is None:
-            self.felt_at = view.time + max(0.0, 0.3 - 0.0025 * self.ratings.awareness)
+            self.felt_at = view.time + self.bend(Hook.LATE_FEEL, max(0.0, 0.3 - 0.0025 * self.ratings.awareness))
         return view.time >= self.felt_at
 
     def _under_pressure(self, view: PlayerView) -> Action:
@@ -187,7 +188,8 @@ class QBBrain(Brain):
         """Nobody is open and time is up."""
         if self._wants_to_run(view, 1.0):
             return ScrambleAction()
-        best = max((self._option(view, t) for t in self.assignment.reads), key=lambda o: o[1])
+        out = [t for t in self.assignment.reads if self._ready_time(view, t) < 50]     # not a back who stayed in
+        best = max((self._option(view, t) for t in out), key=lambda o: o[1], default=(None, 0.0))
         if best[0] and best[1] > 0.0:
             return best[0]
         if view.time > 4.4:
@@ -239,7 +241,7 @@ class QBBrain(Brain):
     def _sees_disruption(self, target: str, late: float, off_path: Vec2) -> bool:
         """If he misses that the receiver was held up, he throws to an empty spot."""
         if target not in self.sees_lateness and (late >= 0.15 or off_path.length > 0.7):
-            self.sees_lateness[target] = self.rng.random() < 0.35 + 0.006 * self.ratings.awareness
+            self.sees_lateness[target] = self.rng.random() < self.bend(Hook.SEES_LATENESS, 0.35 + 0.006 * self.ratings.awareness)
         return self.sees_lateness.get(target, False)
 
     def _held_up(self, view: PlayerView, target: str, schedule, late: float) -> bool:
@@ -260,11 +262,11 @@ class QBBrain(Brain):
             elif distance < 32:
                 arc, pace = Arc.TOUCH, 20.0 + 0.02 * arm
             else:
-                arc, pace = Arc.LOB, 19.0
+                arc, pace = Arc.LOB, self.bend(Hook.LOB_PACE, 19.0)
             flight = distance / pace
             spot = schedule.at(view.time - late + flight) + shift
         loft = GRAVITY * flight / 2
-        too_far = math.hypot(pace, loft) > 20.0 + 0.07 * arm and arc is Arc.LOB
+        too_far = math.hypot(pace, loft) > self.bend(Hook.ARM_LIMIT, 20.0 + 0.07 * arm) and arc is Arc.LOB
         if too_far or not 0.8 < spot.y < FIELD_WIDTH - 0.8 or spot.x > BACK_LINE - 0.8:
             return None, flight
         return ThrowAction(spot, target, pace, arc), flight

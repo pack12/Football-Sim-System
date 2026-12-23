@@ -4,19 +4,21 @@ from __future__ import annotations
 import random
 from dataclasses import dataclass, field
 
-from ..engine.events import EventLog
+from ..engine.events import Event, EventLog
 from ..engine.geometry import GOAL_LINE, Vec2, clamp
 from ..engine.memory import MatchupMemory
+from ..engine.players import Player
 from ..engine.playbook import (CONCEPTS, COVERAGES, MIDDLE, RUNS, line_up_defense, line_up_offense,
                                line_up_run)
 from ..engine.resolvers.fatigue import FatigueModel
 from ..engine.simulator import LineUp, PlaySimulator
 from ..engine.special_teams import field_goal_units, kickoff_units, onside_units, punt_units
 from ..engine.state import Side
+from ..engine.weapons import Hook, has
 from .coach import SNAP_TO_SNAP, CoachAI, OffensiveCall, PlayEvaluator, bucket
 from .rules import KICK_TRY_SPOT, RulesEngine
 from .state import GameState
-from .teams import Team
+from .teams import RELIEF, Team
 
 WHISTLE = 30.0
 
@@ -47,6 +49,19 @@ class Game:
     plays: list[PlayRecord]
     final: GameState
 
+    def player(self, p: PlayRecord, play_id: str) -> tuple[int, str, Player]:
+        """(team, depth chart spot, who it is) for anyone in a play."""
+        if p.log:
+            team = p.before.offense if p.log.sides[play_id] == "offense" else p.before.defense
+        else:       # a foul before the snap
+            team = p.before.defense if p.foul == "offside" else p.before.offense
+        spot = p.names.get(play_id, play_id)
+        return team, spot, self.teams[team].roster[spot]
+
+    def who(self, p: PlayRecord):
+        """Turns play ids into names, for box_score.outcome."""
+        return lambda play_id: self.player(p, play_id)[2].short_name
+
 
 class PreSnapSimulator:
     """Fouls that kill the play before it starts. Audibles, motion and disguises are not built."""
@@ -70,7 +85,7 @@ class PreSnapSimulator:
 
 
 class GameSimulator:
-    def __init__(self, home: Team, away: Team, seed: int, keep_frames: bool = True):
+    def __init__(self, home: Team, away: Team, seed: int, keep_frames: bool = True, must_win: bool = False):
         self.rng = random.Random(seed)      # the only one in the game
         self.teams = (home.fresh(), away.fresh())
         self.fatigue = FatigueModel()
@@ -80,7 +95,9 @@ class GameSimulator:
         evaluator = PlayEvaluator()
         self.coaches = tuple(CoachAI(t.coach, self.rng, evaluator, t.roster["K"].ratings.skill("leg"),
                                      t.roster["K"].ratings.skill("kick_accuracy")) for t in self.teams)
-        self.rules, self.pre_snap = RulesEngine(), PreSnapSimulator(self.rng)
+        for t, coach in enumerate(self.coaches):
+            coach.plan_for_weapons(self.teams[1 - t].roster)
+        self.rules, self.pre_snap = RulesEngine(must_win=must_win), PreSnapSimulator(self.rng)
         self.keep_frames = keep_frames
         self.plays: list[PlayRecord] = []
         first = self.rng.choice((0, 1))
@@ -131,11 +148,24 @@ class GameSimulator:
         if call.kind in ("punt", "field_goal"):
             log, names = self._kick(s, call.kind)
         else:
+            theirs, master = self._adjust(s, call, theirs)
             log, names = self._snap(s, call, theirs)
+            if master:
+                log.weapon_events[master] = "Puppet Master"
+                log.events.insert(0, Event(0.0, "weapon", {"player": master, "weapon": "Puppet Master"}))
             defense.their_offense.update(bucket(s), call.name)
             offense.their_defense.update(bucket(s), theirs.coverage)
         self._settle(s, self.rules.resolve(s, log), log, PlayRecord(
             s, s, call.kind, call.name, theirs.coverage if call.kind in ("pass", "run") else "", log, names))
+
+    def _adjust(self, s: GameState, call: OffensiveCall, theirs) -> tuple[object, str | None]:
+        """(the defense's call, who changed it)"""
+        roster = self.teams[s.defense].roster
+        master = next((id for id in ("FS", "SS", "MLB", "WLB") if has(roster[id], Hook.ADJUSTS)), None)
+        if master is None:
+            return theirs, None
+        better = self.coaches[s.defense].adjust(s, call.name, theirs)
+        return better, master if better is not theirs else None
 
     def _snap(self, s: GameState, call: OffensiveCall, theirs) -> tuple[EventLog, dict[str, str]]:
         line = s.ball_on
@@ -144,8 +174,16 @@ class GameSimulator:
             offense = line_up_run(RUNS[call.name], call.side, line, {id: p for id, (p, _) in defense.items()})
         else:
             offense = line_up_offense(CONCEPTS[call.name], line, call.help_on)
-        same = lambda spots: {id: id for id in spots}
-        return self._simulate(s.offense, offense, same(offense), defense, same(defense), line)
+        return self._simulate(s.offense, offense, self._on_field(s.offense, offense), defense,
+                              self._on_field(s.defense, defense), line)
+
+    def _on_field(self, team: int, spots) -> dict[str, str]:
+        """Starters, except where a backup takes this snap. Only teams with a full roster have backups."""
+        roster, out = self.teams[team].roster, {}
+        for id in spots:
+            second, share = RELIEF.get(id, ("", 0.0))
+            out[id] = second if second in roster and self.rng.random() < share else id
+        return out
 
     def _simulate(self, team: int, ours, our_men, theirs, their_men, line) -> tuple[EventLog, dict[str, str]]:
         """`our_men` and `their_men` say who from the depth chart fills each spot."""
@@ -153,7 +191,8 @@ class GameSimulator:
                for side, t, spots, who in ((Side.OFFENSE, team, ours, our_men),
                                            (Side.DEFENSE, 1 - team, theirs, their_men))
                for id, (spot, job) in spots.items()]
-        log = self.sims[team].simulate(men, line, self.memories[team], WHISTLE, returns=True)
+        log = self.sims[team].simulate(men, line, self.memories[team], WHISTLE, returns=True,
+                                       late=self.state.quarter in (2, 4, 5) and self.state.clock <= 120)
         self.memories[team].record(log)
         return log, {**our_men, **their_men}
 

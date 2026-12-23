@@ -9,6 +9,7 @@ from ..actions import CatchStyle, ThrowAction
 from ..assignments import ManCoverage, PassRush
 from ..geometry import BACK_LINE, FIELD_WIDTH, Vec2, clamp
 from ..state import Ball, BallStatus, PlayerAgent, PlayState, Side
+from ..weapons import Hook, bend, has, note, own
 from .fouls import FoulModel
 
 GRAVITY = 10.72         # yards per second squared
@@ -67,9 +68,10 @@ class PassModel:
         r = qb.effective_ratings
         gap = action.target_point - qb.position
         distance = gap.length
-        wild = (WILD - 0.0165 * r.skill("accuracy")) * (1 + 0.009 * qb.rush_pressure)
+        wild = (WILD - 0.0165 * r.skill("accuracy")) * (1 + 0.009 * bend(state, qb, Hook.PRESSURE, qb.rush_pressure))
         # Twice as far is more than twice as hard.
-        wild *= NEAR + FAR * distance / 20
+        fade = NEAR + FAR * distance / 20
+        wild *= bend(state, qb, Hook.DISTANCE_MISS, fade) if distance > 25 else fade
         deep = 0.12 + 0.048 * distance * wild
         wide = 0.10 + 0.035 * distance * wild
         ahead = gap.unit()
@@ -102,9 +104,12 @@ class PassModel:
                 continue
             gap = a.position - ball.position
             along = gap.dot(way)
-            if 0.8 < along < 8 and (gap - way * along).length < 0.6:
+            if 0.8 < along < 8 and (gap - way * along).length < own(a.player, Hook.BAT_LANE, 0.6):
                 when = along / ball.velocity.length
-                if fly(ball, when)[1] < 3.0 and self.rng.random() < 0.05:
+                if fly(ball, when)[1] < own(a.player, Hook.BAT_REACH, 3.0) \
+                        and self.rng.random() < own(a.player, Hook.BAT, 0.05):
+                    if a.player.weapon:
+                        note(state, a)
                     return a.id, when
         return None
 
@@ -141,10 +146,10 @@ class PassModel:
             if agent.catch is None or agent.catch_tried or state.time < agent.disabled_until:
                 continue
             when, miss = self.path_crosses(state.ball, agent)
-            if when < dt and miss <= REACH[agent.catch.style].radius:
+            if when < dt and miss <= self._radius(agent):
                 # Skill and length win the race to a ball two players reach together.
                 r = agent.effective_ratings
-                early = 0.0012 * (r.skill("traffic") - 70) + 0.08 * (agent.player.body.height - 2)
+                early = 0.2 * has(agent.player, Hook.INTERCEPT) + 0.0012 * (r.skill("traffic") - 70) + 0.08 * (agent.player.body.height - 2)
                 found.append((when - early + self.rng.gauss(0, 0.03), when, agent, miss))
         return [(when, agent, miss) for _, when, agent, miss in sorted(found, key=lambda f: f[0])]
 
@@ -152,7 +157,7 @@ class PassModel:
         """Time and miss distance of the ball's closest pass over the next 0.4 s."""
         reach = REACH[agent.catch.style]
         body = agent.player.body
-        jump = agent.effective_ratings.skill("jumping") / 80
+        jump = agent.effective_ratings.skill("jumping") / 80 + own(agent.player, Hook.JUMP, 0.0)
         top = body.height + body.arm_length * 0.75 + reach.high * (jump if reach.high > 0.5 else 1)
         best_time, best_miss = 0.0, math.inf
         for i in range(41):
@@ -167,8 +172,12 @@ class PassModel:
         return best_time, best_miss
 
     @staticmethod
-    def _reach_chance(agent: PlayerAgent, miss: float) -> float:
-        stretch = miss / REACH[agent.catch.style].radius
+    def _radius(agent: PlayerAgent) -> float:
+        radius = REACH[agent.catch.style].radius
+        return own(agent.player, Hook.REACH, radius) if agent.side is Side.DEFENSE else radius
+
+    def _reach_chance(self, agent: PlayerAgent, miss: float) -> float:
+        stretch = miss / self._radius(agent)
         return clamp(1.0 - 0.7 * stretch ** 3, 0.0, 1.0)
 
     # --- the contest ------------------------------------------------------
@@ -186,12 +195,18 @@ class PassModel:
         if contested and agent.side is Side.OFFENSE \
                 and self.rng.random() < early * (1.5 - 0.01 * rival.effective_ratings.awareness):
             self.fouls.call(state, "pass_interference", rival)
-        if self.rng.random() >= self._hands_chance(agent, contested, state.ball):
+        hands = self._hands_chance(agent, contested, state.ball)
+        if agent.side is Side.DEFENSE:
+            hands = bend(state, agent, Hook.INTERCEPT, hands)
+        elif contested:
+            hands = bend(state, agent, Hook.CONTEST, hands)
+        if self.rng.random() >= hands:
             tips = 0.45 if agent.side is Side.DEFENSE else 0.15
             self._lose_ball(state, agent, spot, height, tips,
                             "broken_up" if agent.side is Side.DEFENSE else "drop")
             return
-        if contested and self.rng.random() >= self._hold_chance(agent, rival, gap):
+        if contested and self.rng.random() >= (bend(state, agent, Hook.CONTEST, self._hold_chance(agent, rival, gap))
+                                               if agent.side is Side.OFFENSE else self._hold_chance(agent, rival, gap)):
             self._lose_ball(state, rival, spot, height, 0.15, "broken_up")
             return
         if not self._feet_in_bounds(agent):

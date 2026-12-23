@@ -1,11 +1,12 @@
 """Kickers, returners and the men covering and blocking for them."""
 from __future__ import annotations
 
+import math
 from ..actions import (Action, CatchAction, CatchStyle, FairCatchAction, KickAction, KickKind,
                        MoveAction)
 from ..assignments import CoverLane, Kick, Pursuit, ReturnWall
 from ..geometry import FIELD_WIDTH, GOAL_LINE, Vec2, clamp
-from ..resolvers.movement import arrival_time
+from ..resolvers.movement import arrival_time, top_speed
 from ..state import CueKind
 from ..view import PlayerView
 from .base import Brain
@@ -65,12 +66,15 @@ class WallBrain(Brain):
 
 
 class ReturnerBrain(Brain):
-    """Fair catch, return, or let it bounce toward the end zone."""
+    """Fair catch, return, or let it bounce toward the end zone. With two men deep, one calls for it."""
+    BRAKE = 8.0         # yards per second squared; what it takes to be standing still under the ball
 
     def __init__(self, *args):
         super().__init__(*args)
         self.signaled = False
         self.nerve = self.rng.gauss(0, 0.15)
+        self.leaves_it = False
+        self.has_middle = self.id == "R11"
 
     def decide(self, view: PlayerView) -> Action:
         me = view.me
@@ -84,18 +88,38 @@ class ReturnerBrain(Brain):
             return MoveAction(me.position + (me.position - spot).unit() * 4, 0.6)     # do not touch it
         if spot.x > (GOAL_LINE + 0.5 if kickoff else GOAL_LINE - 7):
             return MoveAction(Vec2(min(spot.x - 4, GOAL_LINE - 6), spot.y + 5), 0.5)    # let it go
+        if kickoff and self._his(view, spot):
+            # Out of the way, and in front of him to block.
+            return MoveAction(Vec2(spot.x - 7, spot.y + (3.5 if me.position.y > spot.y else -3.5)))
         if eta < 0.7 and not self.signaled and not kickoff:
             self.signaled = True
             rush = min((arrival_time(a.position, a.velocity, spot, 9.5) for a in view.visible_agents
                         if a.side.value == "offense"), default=9.0)
-            if rush - eta < 0.55 + self.nerve:
+            if rush - eta < 0.3 + self.nerve:
                 return FairCatchAction()
         return self._get(view, spot)
 
     def _get(self, view: PlayerView, spot: Vec2) -> Action:
         if (spot - view.me.position).length < 1.6 and view.ball_estimate[1] < 0.4 and not view.me.catching:
             return CatchAction(CatchStyle.BODY)
-        return MoveAction(spot)
+        if view.noticed(CueKind.KICK_DOWN):
+            return MoveAction(spot)
+        # Fast on the way there, and slow enough at the end to stop under it.
+        gap = (spot - view.me.position).length
+        return MoveAction(spot, min(1.0, math.sqrt(2 * self.BRAKE * gap) / top_speed(self.ratings)))
+
+    def _his(self, view: PlayerView, spot: Vec2) -> bool:
+        """Is it the other deep man's ball? One of the two has the middle, so that it is never nobody's."""
+        deep = [a for a in view.visible_agents if a.side.value == "defense" and a.position.x > view.line + 40]
+        if not deep:
+            return False
+        me, him = view.me.position, max(deep, key=lambda a: a.position.x).position
+        lead = (spot - him).length - (spot - me).length      # above zero: I am closer
+        if view.time < 1.2:
+            self.leaves_it = lead < (-3.0 if self.has_middle else 1.0)
+        elif self.leaves_it and lead > 2 and (spot - him).length > 5:
+            self.leaves_it = False      # the other one is not getting there
+        return self.leaves_it
 
 
 class PursuitBrain(DefenderBrain):

@@ -16,6 +16,7 @@ from .passing import GRAVITY, fly
 
 UPRIGHT, CROSSBAR = 3.08, 3.33      # half the width between them, and the height
 LANDING_ZONE = 80.0
+HANDS = 1.9                         # as high as he catches a kick, in yards
 FIELD_RANGE = 1.2                   # how close the returner has to be
 KICK_HEIGHT = 0.6
 ONSIDE_HOP = 0.85
@@ -87,13 +88,14 @@ class KickModel:
         if ball.kick is KickKind.FIELD_GOAL:
             self._field_goal(state, dt)
             return
+        start, high = ball.position, ball.height
         if ball.rolling:
             ball.position = ball.position + ball.velocity * dt
             ball.velocity = ball.velocity * 0.86 + Vec2(self.rng.gauss(0, 0.5), self.rng.gauss(0, 0.5))
         else:
             ball.position, ball.height = fly(ball, dt)
             ball.climb -= GRAVITY * dt
-        if self._fielded(state):
+        if self._fielded(state, start, high):
             return
         if not ball.rolling and ball.height <= 0.05:
             self._land(state)
@@ -116,12 +118,14 @@ class KickModel:
         if ball.kick is KickKind.KICKOFF and ball.position.x < LANDING_ZONE:
             state.end("short_kick")
 
-    def _fielded(self, state: PlayState) -> bool:
-        """The returner gets his hands on it."""
+    def _fielded(self, state: PlayState, start: Vec2, high: float) -> bool:
+        """The returner gets his hands on it. A kick comes down so fast that it can pass a man between two steps,
+        so what counts is the whole way since the last one."""
         ball = state.ball
+        way = [start + (ball.position - start) * (i / 5) for i in range(1, 6) if high + (ball.height - high) * (i / 5) <= HANDS]
         for a in state.agents.values():
             if a.catch is None or a.side is not Side.DEFENSE or state.time < a.disabled_until \
-                    or ball.height > 1.9 or (a.position - ball.position).length > FIELD_RANGE:
+                    or min(((a.position - at).length for at in way), default=99.0) > FIELD_RANGE:
                 continue
             muff = 0.022 - 0.0002 * a.effective_ratings.skill("catching") + (0.03 if ball.rolling else 0)
             ball.kick, ball.rolling = None, False

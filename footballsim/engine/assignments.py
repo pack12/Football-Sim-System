@@ -213,8 +213,13 @@ DEEPEST = BACK_LINE - 1.5
 ROUTE_NAMES = ("go", "slant", "hitch", "out", "dig", "post", "corner", "comeback", "sluggo",
                "out_and_up")
 # Routes the quarterback should look at before or without a clear break.
-_READY = {"drag": 1.5, "quick_out": 1.1, "swing": 1.4, "check_down": 1.7, "flat_back": 1.0, "bubble": 0.7,
+_READY = {"drag": 1.5, "quick_out": 1.1, "swing": 1.8, "check_down": 2.0, "flat_back": 1.0, "bubble": 0.7,
           "stalk": 9.0}
+
+
+# Routes on which a back looks for a blitz before he goes, and how long he looks.
+CHECKS_FIRST = ("check_down", "swing")
+LOOK = 0.55
 
 
 def make_route(name: str, start: Vec2, inside: float) -> Route:

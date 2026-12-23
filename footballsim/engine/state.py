@@ -83,6 +83,7 @@ class PlayerAgent:
     catch: CatchAction | None = None
     catch_tried: bool = False
     fair_catch: bool = False
+    shaken: int = 0             # tackles he has run through on this play
     # with the ball, or chasing it
     tackle: TackleAction | None = None
     evade: Evade | None = None
@@ -148,6 +149,8 @@ class PlayState:
     scrambling: bool = False
     loose_since: float = 0.0
     stop_at_catch: bool = False     # for drills without running after the catch
+    late: bool = False              # the last two minutes of a half
+    weapon_uses: dict[str, int] = field(default_factory=dict)
     returns: bool = False           # whoever takes the ball away may run with it
     returning: bool = False         # the ball has changed hands and is going the other way
     taken_by: tuple[str, str] | None = None     # (new carrier, how), until the simulator turns the play around

@@ -15,6 +15,7 @@ from ..assignments import Block, PassRush
 from ..events import PressureCredit
 from ..geometry import Vec2, angle_between, clamp
 from ..state import BlockEngagement, DisabledReason, PlayerAgent, PlayState
+from ..weapons import Hook, bend, has
 from .fouls import FoulModel
 from .movement import arrival_time, top_speed
 
@@ -113,6 +114,8 @@ class BlockModel:
         leverage = (24 + OPENING.get((move, plan.depth), 0) + 0.35 * move_edge(rusher, blocker, move)
                     + 0.28 * max(0.0, off - 15) - (8 if plan.expects is move else 0)
                     + self.rng.gauss(0, 8))
+        if rusher.player.weapon:
+            leverage += 0.15 * (bend(state, rusher, Hook.BLOCK, 0.0, blocker) if has(rusher.player, Hook.BLOCK) else 0.0)
         state.blocks.append(BlockEngagement(
             rusher.id, [blocker.id], clamp(leverage, 0, 90), state.time, state.time))
         state.log.add(state.time, "contact", rusher=rusher.id, blocker=blocker.id,
@@ -127,7 +130,9 @@ class BlockModel:
         edge = move_edge(rusher, blocker, rusher.rush_move)
         rate = 13.5 + 0.38 * edge + 3.0 * (state.time - block.started_at)
         if len(blockers) > 1:
-            rate -= 38
+            rate -= bend(state, rusher, Hook.DOUBLE_HELP, 38)
+        elif has(rusher.player, Hook.BLOCK):
+            rate += bend(state, rusher, Hook.BLOCK, 0.0, blocker)
         # The blocker guards a spot. A quarterback who leaves it changes who has the angle.
         deep = blocker.assignment.protect_spot.x - qb.position.x
         if abs(rusher.assignment.start.y - blocker.assignment.protect_spot.y) > 3:
@@ -138,6 +143,8 @@ class BlockModel:
         if block.counter:
             self._counter(state, block, rusher, blocker, len(blockers))
         block.leverage = max(0.0, block.leverage)
+        if block.leverage > 88 and len(blockers) == 1 and state.time < 3.0 and has(blocker.player, Hook.BLOCK):
+            block.leverage = bend(state, blocker, Hook.BLOCK, block.leverage, rusher)
         if block.leverage >= 100:
             self._beaten(state, block, rusher, blocker)
 

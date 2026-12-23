@@ -1,5 +1,5 @@
-"""Command line: `python -m footballsim drill`, `rush`, `passes`, `runs`, `game`, `compare`,
-`matchups` or `replay`."""
+"""Command line: `python -m footballsim play`, `drill`, `rush`, `passes`, `runs`, `game`, `league`,
+`roster`, `watch`, `season`, `next`, `report`, `history`, `saves`, `weapons`, `cap`, `free-agents`, `offer`, `cut`, `restructure`, `trade`, `shop`, `accept`, `fill`, `compare`, `matchups` or `replay`."""
 from __future__ import annotations
 
 import argparse
@@ -51,6 +51,7 @@ RUSH_LOOKS = {
 
 
 def main() -> None:
+    from .league.saves import current_save
     parser = argparse.ArgumentParser(prog="footballsim")
     commands = parser.add_subparsers(dest="command", required=True)
     drill = commands.add_parser("drill", help="run many one-on-one reps and print a table")
@@ -61,6 +62,66 @@ def main() -> None:
     passes.add_argument("--reps", type=int, default=2000, help="plays in total")
     runs = commands.add_parser("runs", help="run 11-on-11 run plays at normal call rates")
     runs.add_argument("--reps", type=int, default=2000, help="plays in total")
+    app = commands.add_parser("play", help="play in your browser")
+    app.add_argument("--port", type=int, default=8137)
+    app.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    league = commands.add_parser("league", help="your league: make one, pick a team, see everybody")
+    league.add_argument("--new", action="store_true", help="start a new league; an old one is kept under another name")
+    league.add_argument("--pick", metavar="TEAM", help="the team you run")
+    roster = commands.add_parser("roster", help="print a team's roster; yours if you name none")
+    roster.add_argument("team", nargs="?")
+    watch = commands.add_parser("watch", help="your team plays a game, and you get a page to watch it on")
+    watch.add_argument("--against", metavar="TEAM", help="default: a team from your division")
+    watch.add_argument("--away", action="store_true", help="play at their place")
+    watch.add_argument("--spoil", action="store_true", help="print the play-by-play and box score too")
+    watch.add_argument("--out", type=Path, default=Path("replay_game.html"))
+    watch.add_argument("--week", type=int, help="watch a game your team already played this season instead")
+    season = commands.add_parser("season", help="your season so far; starts one if there is none")
+    season.add_argument("--spoil", action="store_true", help="also tell the result of your last game")
+    season.add_argument("--again", action="store_true", help="once a season is over, start the next one")
+    after = commands.add_parser("next", help="play the next week")
+    after.add_argument("--weeks", type=int, default=1, help="play this many; only the last game of yours stays a secret")
+    after.add_argument("--rest", action="store_true", help="play until there is a champion")
+    after.add_argument("--spoil", action="store_true", help="tell your result right away")
+    after.add_argument("--out", type=Path, default=Path("replay_game.html"))
+    tell = commands.add_parser("report", help="the story of one of your games")
+    tell.add_argument("--week", type=int, help="default: your last game")
+    tell.add_argument("--spoil", action="store_true", help="also for a game you have not watched")
+    past = commands.add_parser("history", help="every finished season")
+    past.add_argument("year", type=int, nargs="?")
+    saves = commands.add_parser("saves", help="your saved leagues, and which one you are playing")
+    saves.add_argument("--load", metavar="NAME", help="play this one from now on")
+    saves.add_argument("--copy", metavar="NAME", help="make a copy, such as before you try something")
+    weapons = commands.add_parser("weapons", help="who has a Weapon, how each is earned, and who is after it")
+    cap = commands.add_parser("cap", help="who earns what, and how much room there is; yours if you name no team")
+    cap.add_argument("team", nargs="?")
+    market = commands.add_parser("free-agents", help="players without a team, and what they ask")
+    market.add_argument("position", nargs="?", help="such as QB, WR, OL, EDGE, LB or CB")
+    offer = commands.add_parser("offer", help="offer a contract to a free agent, or a longer one to a player of yours")
+    offer.add_argument("player")
+    offer.add_argument("--years", type=int, default=1)
+    offer.add_argument("--pay", type=float, metavar="MILLIONS", help="a year; leave it out to hear what he asks")
+    offer.add_argument("--guaranteed", type=float, metavar="PERCENT", help="default: what is usual for him")
+    cut = commands.add_parser("cut", help="release a player; tells you what it costs first")
+    cut.add_argument("player")
+    move = commands.add_parser("restructure", help="turn salary into a bonus: room now, paid for later")
+    move.add_argument("player")
+    move.add_argument("--amount", type=float, metavar="MILLIONS", help="default: as much as possible")
+    trade = commands.add_parser("trade", help="propose a trade and hear the answer")
+    trade.add_argument("--send", nargs="+", metavar="PLAYER")
+    trade.add_argument("--get", nargs="+", metavar="PLAYER")
+    shop = commands.add_parser("shop", help="ask every team what it would give for a player of yours")
+    shop.add_argument("player", nargs="+")
+    accept = commands.add_parser("accept", help="look at a trade you were offered, and take it")
+    accept.add_argument("number", type=int, nargs="?")
+    fill = commands.add_parser("fill", help="sign inexpensive free agents until you have 53 players")
+    for p in (cut, move, trade, accept):
+        p.add_argument("--yes", action="store_true", help="do it, not only show it")
+    gm = (cap, market, offer, cut, move, trade, shop, accept, fill)
+    for p in (app, league, roster, watch, season, after, weapons, tell, past, saves, *gm):
+        p.add_argument("--file", type=Path, default=current_save(), help="another league than the one you are playing")
+    for p in (league, watch):
+        p.add_argument("--seed", type=int, help="default: a random one")
     game = commands.add_parser("game", help="play a full game and print the box score")
     game.add_argument("--home", default="Home")
     game.add_argument("--away", default="Away")
@@ -90,6 +151,9 @@ def main() -> None:
         p.add_argument("--press", action="store_true", help="corner lines up in press")
     args = parser.parse_args()
 
+    if args.command == "play":
+        from .app.server import play
+        raise SystemExit(play(args.file, args.port, not args.no_browser))
     if args.command == "drill":
         everything = []
         print(HEADER)
@@ -140,6 +204,9 @@ def main() -> None:
         print(f"{len(real)} real games, {args.games} simulated. +/- is the sim's margin of error;"
               " * means chance does not explain the gap.")
         print(compare(measure(real), measure(play_games(args.games, args.seed)), args.off))
+    elif hasattr(args, "file"):
+        from .league.commands import run
+        raise SystemExit(run(args))
     elif args.command == "matchups":
         from .game.matchups import build
         from .game.coach import TABLE

@@ -8,10 +8,11 @@ from ..actions import Action, CatchAction, CatchStyle, MoveAction
 from ..assignments import Assignment
 from ..geometry import Vec2, clamp
 from ..memory import MatchupMemory
-from ..players import Ratings
+from ..players import Player, Ratings
 from ..resolvers.movement import arrival_time, top_speed
 from ..state import Cue
 from ..view import PlayerView
+from ..weapons import Hook, own
 
 CATCH_WINDOW = 0.25
 
@@ -25,6 +26,14 @@ class Brain(ABC):
         self.assignment = assignment
         self.rng = rng
         self.memory = memory
+        self.player: Player | None = None       # himself, once `arm` has been called
+
+    def arm(self, player: Player, is_run: bool) -> None:
+        """Tells him which Weapon he has. `is_run` is only for a man who reads minds."""
+        self.player = player
+
+    def bend(self, hook: Hook, value: float) -> float:
+        return own(self.player, hook, value) if self.player else value
 
     def act(self, view: PlayerView) -> Action:
         """A ball on the ground comes before every other job."""

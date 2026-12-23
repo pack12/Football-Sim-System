@@ -17,19 +17,30 @@ COVER = {f"K{i}": make_lb if i in (3, 4, 5, 6) else make_cb if i in (9, 10) else
 WALL = {f"R{i}": make_lb if i in (2, 3, 4, 5, 9, 10) else make_cb if i in (7, 8) else make_s for i in range(1, 11)}
 
 
+# Who comes in for whom, and how often. Nobody carries the ball or rushes the passer on every snap.
+RELIEF = {"RB": ("RB2", 0.36), "RE": ("RE2", 0.28), "LE": ("LE2", 0.28), "NT": ("NT2", 0.34), "DT": ("DT2", 0.34)}
+
+
 @dataclass
 class Team:
     name: str
     coach: Coach
     roster: dict[str, Player]           # by depth chart spot, special teams included
     condition: dict[str, PlayerCondition] = field(default_factory=dict)
+    city: str = ""
+    colors: tuple[str, ...] = ()        # his first choice, then the one for when they clash
+    players: list[Player] = field(default_factory=list)     # everybody, not only the depth chart
 
     def __post_init__(self):
         self.condition = self.condition or {id: PlayerCondition(p) for id, p in self.roster.items()}
 
     def fresh(self) -> Team:
         """The same team, rested, for another game."""
-        return Team(self.name, self.coach, self.roster)
+        return replace(self, condition={})
+
+    @property
+    def full_name(self) -> str:
+        return f"{self.city} {self.name}".strip()
 
     def kicking_unit(self, kind: str) -> dict[str, str]:
         """Play id -> depth chart spot."""
