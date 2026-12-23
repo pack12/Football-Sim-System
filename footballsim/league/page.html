@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>League</title>
+<style>
+  :root { --ink: #1b1f1c; --soft: #5d655f; --line: #d5d9d3; --page: #f4f5f1; --panel: #fff; --accent: #245c3a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--page); color: var(--ink); }
+  main { max-width: 1280px; margin: 0 auto; padding: 16px; display: grid; gap: 20px; grid-template-columns: 280px minmax(0, 1fr); align-items: start; }
+  :focus-visible { outline: 3px solid #2f7dd1; outline-offset: 2px; }
+  nav { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100vh - 32px); overflow: auto; position: sticky; top: 16px; padding-bottom: 8px; }
+  nav h2 { font-size: 13px; color: var(--soft); font-weight: 600; margin: 0; padding: 12px 12px 3px; }
+  nav button { display: flex; gap: 8px; width: 100%; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-left: 6px solid var(--c); padding: 5px 10px; cursor: pointer; }
+  nav button:hover { background: #eef1ec; } nav button[aria-current=true] { background: #dfe9e1; font-weight: 600; }
+  nav span { flex: 1; } nav em, .yours { font-style: normal; font-size: 13px; font-weight: 600; color: var(--accent); }
+  header { background: var(--c); color: var(--on); border-radius: 8px; padding: 16px 20px; }
+  h1 { margin: 0; font-size: 28px; line-height: 1.2; } header p { margin: 4px 0 0; }
+  dl { display: flex; flex-wrap: wrap; gap: 8px 36px; margin: 14px 4px; } dt { color: var(--soft); font-size: 13px; } dd { margin: 0; font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  dd small { font-size: 13px; font-weight: 400; color: var(--soft); }
+  .wrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; } tr:last-child td { border-bottom: 0; }
+  th button { font: inherit; font-weight: 600; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; }
+  .n { text-align: right; white-space: nowrap; } .grid td:first-child, .grid th:first-child { white-space: nowrap; } td.skills { color: var(--soft); font-size: 14px; }
+  .weapon { display: block; font-size: 13px; font-weight: 600; color: #8a5a00; } .weapon.legendary { color: #7a2ea0; } .weapon.epic { color: #1f5fa8; }
+  .weapon span { font-weight: 400; color: var(--soft); }
+  .star { font-weight: 700; } .poor { color: #9b2c1f; } tr.bench td { background: #fafbf8; }
+  h2.part { font-size: 19px; margin: 24px 4px 8px; } .note { color: var(--soft); margin: 10px 4px; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); margin-top: 14px; }
+  .grid h3 { font-size: 15px; margin: 0; padding: 9px 10px 5px; } .grid table { font-size: 14px; } .grid th, .grid td { padding: 5px 10px; }
+  .mine td { background: #e6efe8; font-weight: 600; } .won { font-weight: 700; } .line { color: var(--ink); } .muted { color: var(--soft); }
+  .tag { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; }
+  .action { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 6px; padding: 9px 16px; cursor: pointer; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0 0; } .bar select { font: inherit; padding: 7px 10px; }
+  .cut td { border-bottom: 2px solid var(--accent); }
+  code { background: #e8ebe5; padding: 2px 6px; border-radius: 4px; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); padding: 10px; } nav { position: static; max-height: 34vh; } td.skills, th.skills { display: none; } }
+</style></head><body><main>
+<nav id="teams" aria-label="Teams"></nav>
+<section id="team" aria-live="polite"></section>
+</main><script>
+let DATA = __DATA__; const $ = id => document.getElementById(id);
+let S = DATA.season;
+let told = false;       // has he asked for the result of his last game?
+let now = S && DATA.mine ? "season" : Math.max(0, DATA.teams.findIndex(t => t.name === DATA.mine)), sort = "spot", down = false;
+const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+const bright = c => { const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; };
+document.title = `${DATA.year} league`;
+
+function drawTeams() {
+  const box = $("teams"); box.replaceChildren(); let place = "";
+  for (const [key, title] of views()) {
+    const b = make("button"); b.append(make("span", title)); b.style.setProperty("--c", "var(--accent)"); b.setAttribute("aria-current", now === key);
+    b.onclick = () => go(key); box.append(b);
+  }
+  DATA.teams.forEach((t, i) => {
+    if (t.place.join(" ") !== place) { place = t.place.join(" "); box.append(make("h2", place)); }
+    const b = make("button"); b.style.setProperty("--c", t.colors[0]); b.setAttribute("aria-current", i === now);
+    b.append(make("span", `${t.city} ${t.name}`)); if (t.name === DATA.mine) b.append(make("em", "Yours"));
+    if (S) b.lastChild.tagName === "EM" ? 0 : b.append(make("small", view().records[t.name][0], "muted"));
+    b.onclick = () => go(i); box.append(b);
+  });
+}
+const label = name => { const w = DATA.weapons[name], e = make("span", name, `weapon ${w.rarity}`); e.append(make("span", `  ${w.what}`)); e.title = `How to beat it: ${w.beat}`; return e; };
+// In the game itself a name opens everything about the player. On its own this page only shows it.
+const person = m => window.openPlayer && m.id ? window.openPlayer.link(m) : m.name;
+// --- the season -------------------------------------------------------------
+const view = () => told && S.full ? S.full : S.known;
+const team = name => DATA.teams.find(t => t.name === name);
+const hidden = g => g[7] && !told, played = g => g.length > 4 && !hidden(g);
+const pending = () => S && S.games.some(g => g[7]);
+const name = (n, cls) => { if (!n) return make("span", "No team", "muted"); const e = make("span", undefined, cls), d = make("i", undefined, "tag"); d.style.background = team(n).colors[0]; e.append(d, n); return e; };
+const heading = (title, text, color = "#245c3a") => { const h = make("header"); h.style.setProperty("--c", color); h.style.setProperty("--on", bright(color.startsWith("#") ? color : "#245c3a") > 0.6 ? "#14181a" : "#fff"); h.append(make("h1", title), make("p", text)); return h; };
+const weekName = w => S && w > S.weeks ? S.rounds[w - S.weeks - 1] : `Week ${w}`;
+function sheet(heads, rows, title) {     // rows: [cells, class]
+  const box = make("div", undefined, "wrap"), t = make("table");
+  if (title) box.append(make("h3", title));
+  const top = t.createTHead().insertRow(), body = t.createTBody();
+  for (const h of heads) { const c = make("th", h.replace(/^>/, ""), h[0] === ">" ? "n" : ""); c.scope = "col"; top.append(c); }
+  for (const [cells, cls] of rows) {
+    const tr = body.insertRow(); if (cls) tr.className = cls;
+    cells.forEach((v, i) => { const c = tr.insertCell(); if (heads[i][0] === ">") c.className = "n"; v instanceof Node ? c.append(v) : c.textContent = v; });
+  }
+  box.append(t); return box;
+}
+function result(g, me) {      // from one team's side
+  const [mine, other] = g[1] === me ? [g[4], g[5]] : [g[5], g[4]];
+  return `${mine > other ? "Won" : mine < other ? "Lost" : "Tied"} ${mine}–${other}${g[6] ? " (OT)" : ""}`;
+}
+function reveal() {
+  const b = make("button", "Show my last result", "action"); b.onclick = () => { told = true; go(now); };
+  const bar = make("div", undefined, "bar"); bar.append(b, make("span", "Your last game is left out here until you ask, or play the next week.", "muted")); return bar;
+}
+function games(me) {
+  const mine = S.games.filter(g => g[1] === me || g[2] === me), rows = [];
+  for (let w = 1; w <= Math.max(S.weeks, ...mine.map(g => g[0])); w++) {
+    const g = mine.find(x => x[0] === w);
+    if (!g) { rows.push([[weekName(w), make("span", "Week off", "muted"), "", ""]]); continue; }
+    // Later rounds would give away how a hidden game ended.
+    if (g[0] > S.weeks && !told && mine.some(x => hidden(x) && x[0] < w)) break;
+    const other = g[1] === me ? g[2] : g[1], line = make("span", g[1] === me ? "vs " : "at "); line.append(name(other));
+    rows.push([[weekName(w), line, view().records[other][0], hidden(g) ? "Ready to watch" : played(g) ? result(g, me) : w === S.week ? "Next" : ""], w === S.week ? "mine" : ""]);
+  }
+  return sheet(["Week", "Opponent", "Record", "Result"], rows);
+}
+function drawSeason() {
+  const t = team(DATA.mine), r = view().records[t.name], box = $("team"); box.replaceChildren();
+  const table = view().divisions.find(d => d[2].includes(t.name)), place = ["1st", "2nd", "3rd", "4th"][table[2].indexOf(t.name)];
+  const known = S.champion && !(pending() && !told);
+  box.append(heading(`${t.city} ${t.name}, ${r[0]}`, known ? `The ${team(S.champion).city} ${S.champion} are the ${S.year} champions.` : `${place} in the ${table[0]} ${table[1]}. ${S.week > S.lastWeek ? "" : `${weekName(S.week)} is next.`}`, t.colors[0]));
+  if (pending() && !told) box.append(reveal());
+  const how = make("p", "Play the next week with ", "note"); how.append(make("code", "python3 -m footballsim next"));
+  if (!known) box.append(how);
+  const grid = make("div", undefined, "grid"); grid.append(standing(table), leadersOf(t)); box.append(grid, make("h2", "Schedule", "part"), games(t.name));
+}
+function leadersOf(t) {
+  const rows = t.men.filter(m => view().lines[m.id]).slice(0, 40).map(m => [m, view().lines[m.id]]);
+  const top = rows.filter(([m]) => ["QB", "RB", "X", "Z", "H", "TE", "RE", "LE", "MLB", "CB1", "FS"].includes(m.spot));
+  return sheet(["", "Player", "This season"], top.map(([m, l]) => [[m.spot, person(m), l]]), "Your players");
+}
+function standing([conference, division, teams]) {
+  return sheet([`${conference} ${division}`, ">W-L", ">Pct", ">For", ">Against", ">Div", ">Conf", ">Run"],
+    teams.map(n => { const r = view().records[n]; return [[name(n), r[0], r[1], r[2], r[3], r[4], r[5], r[6]], n === DATA.mine ? "mine" : ""]; }));
+}
+function drawStandings() {
+  const box = $("team"); box.replaceChildren(heading("Standings", "Ties are broken the way the NFL does it: head to head, division, common opponents, conference, and on from there."));
+  if (pending() && !told) box.append(reveal());
+  const races = make("div", undefined, "grid");
+  for (const [c, seeds] of Object.entries(view().seeds)) races.append(sheet(["Seed", "Team", ">W-L"], seeds.map((n, i) =>
+    [[i < 7 ? i + 1 : "", name(n), view().records[n][0]], `${n === DATA.mine ? "mine" : ""} ${i === 6 ? "cut" : ""}`]), `${c} playoff race`));
+  box.append(races, make("h2", "Divisions", "part"));
+  const grid = make("div", undefined, "grid"); grid.style.gridTemplateColumns = "repeat(auto-fit, minmax(440px, 1fr))"; view().divisions.forEach(d => grid.append(standing(d))); box.append(grid);
+}
+let week = S ? Math.max(1, Math.min(S.week - 1, S.lastWeek)) : 1;
+function scores(w) {
+  return S.games.filter(g => g[0] === w).map(g => {
+    const mine = [g[1], g[2]].includes(DATA.mine) ? "mine" : "", a = played(g) && g[5] > g[4], h = played(g) && g[4] > g[5];
+    return [[name(g[2], a ? "won" : ""), played(g) ? g[5] : "", name(g[1], h ? "won" : ""), played(g) ? g[4] : "", hidden(g) ? "Ready to watch" : g[6] ? "Overtime" : ""], mine];
+  });
+}
+function drawScores() {
+  const box = $("team"); box.replaceChildren(heading("Scores", `${S.year} season`));
+  const bar = make("div", undefined, "bar"), pick = make("select"); pick.setAttribute("aria-label", "Week");
+  for (let w = 1; w <= S.lastWeek; w++) { const o = make("option", weekName(w)); o.value = w; pick.append(o); }
+  pick.value = week; pick.onchange = () => { week = +pick.value; drawScores(); }; bar.append(pick); box.append(bar);
+  if (pending() && !told) box.append(reveal());
+  const s = sheet(["Away", ">", "Home", ">", ""], scores(week)); s.style.marginTop = "14px"; box.append(s);
+}
+function drawLeaders() {
+  const box = $("team"), grid = make("div", undefined, "grid"); box.replaceChildren(heading("Leaders", "Regular season"));
+  if (pending() && !told) box.append(reveal());
+  for (const [title, rows] of view().leaders) grid.append(sheet(["Player", "Team", ">"], rows.map(([p, t, v]) => [[p, name(t), v], t === DATA.mine ? "mine" : ""]), title));
+  box.append(grid);
+}
+function drawPlayoffs() {
+  const box = $("team"), known = S.champion && !(pending() && !told);
+  box.replaceChildren(heading("Playoffs", known ? `The ${team(S.champion).city} ${S.champion} win it all.` : "Seven from each conference. The first seed gets a week off."));
+  if (pending() && !told) box.append(reveal());
+  const out = S.games.filter(hidden).map(g => g[0]);
+  for (let w = S.weeks + 1; w <= S.lastWeek && !(out.length && w > out[0]); w++) box.append(make("h2", weekName(w), "part"), sheet(["Away", ">", "Home", ">", ""], scores(w)));
+  if (S.past.length) box.append(make("h2", "Past champions", "part"), sheet(["Year", "Champion"], S.past.map(([y, n]) => [[y, name(n)]])));
+}
+const views = () => [...(S ? [...(DATA.mine ? [["season", "My season"]] : []), ["standings", "Standings"], ["scores", "Scores"], ["leaders", "Leaders"],
+  ...(S.lastWeek > S.weeks || S.past.length ? [["playoffs", "Playoffs"]] : [])] : []), ...(DATA.mine ? [["office", "Front office"]] : []), ["free", "Free agents"], ["moves", "Moves"], ["weapons", "All Weapons"]];
+function go(where) {
+  now = where; drawTeams();
+  ({ season: drawSeason, standings: drawStandings, scores: drawScores, leaders: drawLeaders, playoffs: drawPlayoffs, weapons: drawWeapons, office: drawOffice, free: drawFree, moves: drawMoves }[where] || drawTeam)();
+  scrollTo(0, 0);
+}
+
+function drawWeapons() {
+  const box = $("team"); box.replaceChildren();
+  const head = make("header"); head.style.setProperty("--c", "#2c2417"); head.style.setProperty("--on", "#fff");
+  const held = DATA.teams.flatMap(t => t.men.filter(m => m.weapon).map(m => [t, m]));
+  head.append(make("h1", "Weapons"), make("p", `${held.length} players have one. When a season ends, the best player at each feat who has no Weapon yet earns it, if he reached the mark.`));
+  const wrap = make("div", undefined, "wrap"), table = make("table"), top = table.createTHead().insertRow(), body = table.createTBody();
+  for (const n of ["Weapon", "How to earn it", "Who has it", "Who is after it"]) { const c = make("th", n); c.scope = "col"; top.append(c); }
+  const order = { legendary: 0, epic: 1, rare: 2 };
+  for (const [name, w] of Object.entries(DATA.weapons).sort((a, b) => order[a[1].rarity] - order[b[1].rarity])) {
+    const tr = body.insertRow(), a = make("td"), c = make("td"); a.append(label(name), make("div", `Beat it: ${w.beat}`, "muted")); tr.append(a, make("td", w.earn || ""), c);
+    const after = make("td"), chase = S && (view().race || { all: {} }).all[name] || []; tr.append(after);
+    for (const [who, club, value, pace] of chase) after.append(make("div", `${who} (${club}): ${value}${pace ? `, on pace for ${pace}` : ""}`, club === DATA.mine ? "won" : ""));
+    if (!chase.length) after.textContent = "";
+    const mine = held.filter(([, m]) => m.weapon === name);
+    if (!mine.length) c.textContent = "Nobody";
+    for (const [t, m] of mine) c.append(make("div", `${m.name}, ${m.spot || m.group} ${t.name} (${m.overall})${m.earned ? `, earned ${m.earned[0]}` : ""}`));
+  }
+  wrap.append(table); wrap.style.marginTop = "14px"; box.append(head, wrap);
+}
+// --- the front office -------------------------------------------------------
+const money = v => `${v < -0.05 ? "-" : ""}$${Math.abs(v).toFixed(1)}M`; let O = DATA.office;
+const command = (text, rest) => { if (window.APP && /^(accept|next)/.test(rest)) return make("p", "Answer them on the Home screen.", "note"); const p = make("p", text, "note"); p.append(make("code", `python3 -m footballsim ${rest}`)); return p; };
+function drawOffice() {
+  const t = team(DATA.mine), box = $("team"), facts = make("dl"), grid = make("div", undefined, "grid");
+  box.replaceChildren(heading("Front office", O.phase, t.colors[0]));
+  for (const [k, v, more] of [["Cap space", money(t.space), `of ${money(O.cap)}`], ["Next year", money(t.next), ""], ["Players who left", money(t.dead), "still counts"], ["Roster", t.men.length, "of 53"]]) {
+    const d = make("div"), dd = make("dd", v + " "); dd.append(make("small", more)); d.append(make("dt", k), dd); facts.append(d);
+  }
+  box.append(facts);
+  if (O.wrong) box.append(make("p", window.APP ? O.wrong.split("\n")[0] : O.wrong, "note"));
+  if (O.inbox.length) box.append(make("h2", "Trades offered to you", "part"), sheet(["Offer"], O.inbox.map(x => [[x]])), command("Look closer with ", "accept 1"));
+  if (O.bids.length) box.append(make("h2", "Your offers", "part"), sheet(["Player", "Offer"], O.bids.map(b => [b])));
+  const ending = t.men.filter(m => m.until === DATA.year).sort((a, b) => b.overall - a.overall);
+  grid.append(sheet(["", "Player", ">Age", ">Rating", ">Cap"], ending.map(m => [[m.group, person(m), m.age, m.overall, money(m.hit)]]), `Deals that end after ${DATA.year}`));
+  grid.append(sheet(["", "Player", ">Cap", ">Until"], [...t.men].sort((a, b) => b.hit - a.hit).slice(0, 15).map(m => [[m.group, person(m), money(m.hit), m.until]]), "Highest paid"));
+  box.append(grid, command("Keep somebody with ", 'offer "NAME" --years 3 --pay 8.5'));
+  if (O.save.length) box.append(make("h2", "Ways to make cap room", "part"), sheet(["What it does"], O.save.map(x => [[x]])));
+}
+let position = "";
+function drawFree() {
+  const box = $("team"), bar = make("div", undefined, "bar"), pick = make("select"); pick.setAttribute("aria-label", "Position");
+  box.replaceChildren(heading("Free agents", O.asks ? "What they ask is a year, from your team. There is some room to talk." : "Players without a team."));
+  for (const g of ["", ...new Set(O.free.map(p => p[0]))]) { const o = make("option", g || "All positions"); o.value = g; pick.append(o); }
+  pick.value = position; pick.onchange = () => { position = pick.value; drawFree(); }; bar.append(pick); box.append(bar);
+  const s = sheet(["", "Player", ">Age", ">Rating", ...(O.asks ? [">Asks", ">Years", "He"] : []), "Last team"], O.free.filter(p => !position || p[0] === position).slice(0, 120).map(p => [[p[0], person({ id: p[8], name: p[1] }), ...p.slice(2, 4), ...(O.asks ? [money(p[4]), p[5], p[6]] : []), p[7] ? name(p[7]) : ""]]));
+  s.style.marginTop = "14px"; box.append(s); if (O.asks) box.append(command("Talk to one with ", 'offer "NAME"'));
+}
+function drawMoves() {
+  const box = $("team"); box.replaceChildren(heading("Moves", "Trades, signings and releases around the league, newest first."));
+  const s = sheet(["When", "What happened"], O.moves.map(([y, w, text, mine]) => [[w > 22 ? `${y}, season over` : w ? `${y}, week ${w}` : `Spring ${y}`, text], mine ? "mine" : ""]));
+  s.style.marginTop = "14px"; box.append(O.moves.length ? s : make("p", "Nothing yet.", "note"));
+}
+const COLUMNS = [["spot", "Role"], ["name", "Player"], ["number", "No.", 1], ["age", "Age", 1], ["overall", "Rating", 1], ["hit", "Cap", 1], ["until", "Until", 1], ["skills", "Skills"]];
+function drawTeam() {
+  const t = DATA.teams[now], box = $("team"); box.replaceChildren();
+  const head = make("header"); head.style.setProperty("--c", t.colors[0]); head.style.setProperty("--on", bright(t.colors[0]) > 0.6 ? "#14181a" : "#fff");
+  head.append(make("h1", `${t.city} ${t.name}`), make("p", `${t.place.join(" ")}. ${t.name === DATA.mine ? "Your team. " : ""}Coach ${t.coach}: ${t.style}.${t.gm ? ` GM ${t.gm}: ${t.plan}.` : ""}`));
+  const facts = make("dl"), n = DATA.teams.length;
+  for (const [k, v, r] of [["Offense", t.offense, t.ranks[1]], ["Defense", t.defense, t.ranks[2]], ["Whole team", Math.round((t.offense + t.defense) / 2), t.ranks[0]]]) {
+    const d = make("div"), dd = make("dd", v + " "); dd.append(make("small", `ranked ${r} of ${n}`)); d.append(make("dt", k), dd); facts.append(d);
+  }
+  const room = make("div"), dd = make("dd", money(t.space) + " "); dd.append(make("small", `${money(t.next)} next year`)); room.append(make("dt", "Cap space"), dd); facts.append(room);
+  const wrap = make("div", undefined, "wrap"), table = make("table"), top = table.createTHead().insertRow(), body = table.createTBody();
+  for (const [key, title, num] of COLUMNS) {
+    const c = make("th", undefined, key === "skills" ? "skills" : num ? "n" : ""); c.scope = "col";
+    if (key === "skills") c.textContent = title; else {
+      const b = make("button", title); b.onclick = () => { down = sort === key ? !down : key === "overall"; sort = key; drawTeam(); };
+      if (sort === key) c.setAttribute("aria-sort", down ? "descending" : "ascending"); c.append(b);
+    }
+    top.append(c);
+  }
+  const men = [...t.men];
+  if (sort !== "spot" || down) men.sort((a, b) => (sort === "spot" ? t.men.indexOf(a) - t.men.indexOf(b) : a[sort] > b[sort] ? 1 : a[sort] < b[sort] ? -1 : 0) * (down ? -1 : 1));
+  for (const m of men) {
+    const tr = body.insertRow(); if (!m.spot) tr.className = "bench";
+    const who = make("td"); who.append(person(m)); if (m.weapon) { who.append(label(m.weapon)); if (m.earned) who.append(make("small", `Earned in ${m.earned[0]}: ${m.earned[2]}`, "muted")); }
+    tr.append(make("td", m.spot || `${m.group} backup`), who, make("td", m.number, "n"), make("td", m.age, "n"),
+      make("td", m.overall, `n ${m.overall >= 85 ? "star" : m.overall < 60 ? "poor" : ""}`), make("td", money(m.hit), "n"), make("td", m.until, "n"), make("td", m.skills.map(([k, v]) => `${k} ${v}`).join(", "), "skills"));
+    if (S && view().lines[m.id]) tr.lastChild.append(make("div", view().lines[m.id], "line"));
+  }
+  wrap.append(table); box.append(head, facts, wrap);
+  if (S) box.append(make("h2", "Schedule", "part"), games(t.name));
+}
+go(now);
+</script></body></html>
