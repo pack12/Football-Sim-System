@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Game replay</title>
+<style>
+  :root { --ink: #1b1f1c; --soft: #5d655f; --line: #d5d9d3; --page: #f4f5f1; --panel: #fff; --accent: #245c3a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--page); color: var(--ink); }
+  main { max-width: 1480px; margin: 0 auto; padding: 14px 16px; display: grid; gap: 14px;
+    grid-template-columns: minmax(0, 1fr) 340px; align-items: start; }
+  button, select { font: inherit; color: inherit; background: var(--panel); border: 1px solid #aeb5ae;
+    border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+  button:hover, select:hover { border-color: var(--ink); }
+  :focus-visible { outline: 3px solid #2f7dd1; outline-offset: 2px; }
+  #board { display: grid; grid-template-columns: 1fr auto 1fr; background: #171b18; color: #fff;
+    border-radius: 8px 8px 0 0; font-variant-numeric: tabular-nums; }
+  .team { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-left: 10px solid var(--c); min-width: 0; }
+  .team.away { flex-direction: row-reverse; border-left: 0; border-right: 10px solid var(--c); }
+  .team b { font-size: 34px; line-height: 1; }
+  .name { font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { min-width: 0; } .away .who { text-align: right; }
+  .outs { display: flex; gap: 4px; margin-top: 5px; } .away .outs { justify-content: flex-end; }
+  .outs i { width: 14px; height: 4px; background: #fff; } .outs i.used { background: #4b524d; }
+  .ball { width: 13px; height: 8px; border-radius: 50%; background: #e0a067; visibility: hidden; flex: none; }
+  .has .ball { visibility: visible; }
+  #middle { text-align: center; padding: 8px 14px; align-self: center; }
+  #clock { font-size: 21px; font-weight: 600; } #down { color: #cfd5cf; min-height: 1.45em; }
+  canvas { display: block; width: 100%; background: #3f7a53; }
+  #caption { background: #171b18; color: #fff; border-radius: 0 0 8px 8px; padding: 9px 14px; min-height: 42px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+  #play { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; min-width: 84px; }
+  #seek { flex: 1 1 160px; accent-color: var(--accent); }
+  .controls label { display: flex; align-items: center; gap: 6px; }
+  aside { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column;
+    max-height: calc(100vh - 28px); position: sticky; top: 14px; }
+  .tabs { display: flex; border-bottom: 1px solid var(--line); }
+  .tabs button { flex: 1; border: 0; border-radius: 8px 8px 0 0; background: none; padding: 10px; color: var(--soft);
+    border-bottom: 3px solid transparent; }
+  .tabs button[aria-selected=true] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+  #list { overflow: auto; } #list h3 { margin: 0; padding: 10px 12px 3px; font-size: 13px; color: var(--soft); font-weight: 600; }
+  #list button { display: block; width: 100%; text-align: left; border: 0; border-left: 5px solid var(--c); border-radius: 0;
+    padding: 6px 10px; background: none; }
+  #list button:hover { background: #eef1ec; } #list button[aria-current=true] { background: #dfe9e1; }
+  #list small { color: var(--soft); display: block; } #list .big { font-weight: 600; }
+  #more { margin: 10px 12px; }
+  #stats { padding: 6px 12px 12px; overflow: auto; } #stats[hidden], #plays[hidden] { display: none; }
+  #plays { display: flex; flex-direction: column; min-height: 0; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; font-weight: 400; vertical-align: top; }
+  th:first-child { text-align: left; color: var(--soft); } thead th { font-weight: 600; }
+  @media (max-width: 960px) { main { grid-template-columns: minmax(0, 1fr); padding: 8px; }
+    aside { position: static; max-height: 60vh; } }
+  @media (max-width: 560px) { .team b { font-size: 26px; } .team { padding: 7px 8px; gap: 7px; border-width: 6px; }
+    .name { font-size: 14px; } #middle { padding: 7px 4px; } #clock { font-size: 17px; } #down { font-size: 13px; } }
+</style></head><body><main>
+<section aria-label="Game">
+  <div id="board">
+    <div class="team home"><div class="who"><div class="name"></div><div class="outs"></div></div><span class="ball"></span><b></b></div>
+    <div id="middle"><div id="clock"></div><div id="down"></div></div>
+    <div class="team away"><div class="who"><div class="name"></div><div class="outs"></div></div><span class="ball"></span><b></b></div>
+  </div>
+  <canvas id="field" role="img" aria-label="The field, seen from above"></canvas>
+  <div id="caption" aria-live="polite"></div>
+  <div class="controls">
+    <button id="play">Play</button>
+    <button id="prev">Previous</button><button id="next">Next</button>
+    <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="Time in this play">
+    <select id="speed" aria-label="Speed"><option value="0.5">Half speed</option><option value="1" selected>Full speed</option>
+      <option value="2">Double speed</option><option value="4">4x speed</option></select>
+    <label><input id="only" type="checkbox"> Highlights only</label>
+  </div>
+</section>
+<aside aria-label="Plays and statistics">
+  <div class="tabs" role="tablist"><button id="tabPlays" role="tab" aria-selected="true" aria-controls="plays">Plays</button>
+    <button id="tabStats" role="tab" aria-selected="false" aria-controls="stats">Box score</button></div>
+  <div id="plays" role="tabpanel" aria-labelledby="tabPlays"><button id="more">Show the whole game</button><div id="list"></div></div>
+  <div id="stats" role="tabpanel" aria-labelledby="tabStats" hidden></div>
+</aside>
+</main><script>
+const DATA = __DATA__;
+const $ = id => document.getElementById(id), canvas = $("field"), g = canvas.getContext("2d");
+const [HOME, AWAY] = DATA.names, plays = DATA.plays, W = DATA.width;
+const STEP = 0.1, HOLD = 1.8, MARGIN = 2;       // seconds a result stays up; yards beyond the sidelines
+let now = 0, time = 0, playing = false, last = 0, camera = null, seen = 0, everything = false;
+document.title = `${AWAY} at ${HOME}`;
+
+// --- colors ---------------------------------------------------------------
+const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+const bright = c => { const [r, gr, b] = rgb(c); return (0.299 * r + 0.587 * gr + 0.114 * b) / 255; };
+const inkOn = c => bright(c) > 0.6 ? "#14181a" : "#ffffff";
+
+// --- the game so far --------------------------------------------------------
+const play = () => plays[now];
+const length = p => p.frames ? (p.frames.length - 1) * STEP : 0;
+const finished = () => time >= length(play());
+const scoreBefore = i => i ? plays[i - 1].score : [0, 0];
+const outsBefore = i => {
+  if (!i) return [3, 3];
+  const a = plays[i - 1], b = plays[i];       // new timeouts come with the half and with overtime
+  return b.quarter === 3 && a.quarter === 2 ? [3, 3] : b.quarter === 5 && a.quarter === 4 ? [2, 2] : a.timeouts;
+};
+// Home goes right in the first and third quarters. Teams change ends every quarter.
+const goesRight = p => (p.offense === 0) === (p.quarter % 2 === 1);
+const clockText = s => { s = Math.max(0, Math.ceil(s - 0.001)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+function show(i, start = 0) {
+  now = Math.max(0, Math.min(plays.length - 1, i)); time = start; camera = null;
+  if (now > seen) seen = now;
+  drawList(); drawStats(); drawBoard();
+}
+
+// Only touch the page when something changed: this runs every frame.
+const capital = s => s[0].toUpperCase() + s.slice(1);
+const put = (el, s) => { s = String(s); if (el.textContent !== s) el.textContent = s; };
+
+function drawBoard() {
+  const p = play(), done = finished(), score = done ? p.score : scoreBefore(now), outs = done ? p.timeouts : outsBefore(now);
+  document.querySelectorAll(".team").forEach((el, t) => {
+    el.style.setProperty("--c", DATA.colors[t]);
+    put(el.querySelector(".name"), DATA.names[t]);
+    put(el.querySelector("b"), score[t]);
+    el.classList.toggle("has", p.offense === t);
+    const bars = el.querySelector(".outs");
+    if (bars.dataset.left !== String(outs[t])) {
+      bars.dataset.left = outs[t]; bars.title = `${outs[t]} timeouts left`;
+      bars.innerHTML = [0, 1, 2].map(n => `<i class="${n < outs[t] ? "" : "used"}"></i>`).join("");
+    }
+  });
+  const run = Math.min(1, length(p) ? time / length(p) : 1), clock = p.clock + (p.after - p.clock) * run;
+  put($("clock"), `${p.quarter === 5 ? "OT" : "Q" + p.quarter}  ${clockText(clock)}`);
+  put($("down"), p.situation || { kickoff: "Kickoff", try: "Try" }[p.phase] || "");
+  put($("caption"), done ? capital(p.text) : caption(p));
+  $("seek").value = length(p) ? time / length(p) : 1;
+  put($("play"), playing ? "Pause" : now === plays.length - 1 && done ? "Restart" : "Play");
+}
+
+function words(kind, d) {
+  const who = d.player || "The ball carrier";
+  switch (kind) {
+    case "handoff": return `Handoff to ${d.player}`;
+    case "fake_handoff": return "Fakes the handoff";
+    case "throw": return `Throws to ${d.target}`;
+    case "catch": return `${who} catches it`;
+    case "interception": return `Intercepted by ${who}`;
+    case "scramble": return "The quarterback takes off";
+    case "sack": return `Sacked by ${d.rusher}`;
+    case "pressure": return `${d.rusher} gets close to the quarterback`;
+    case "fumble": return "Fumble";
+    case "recovered": return d.player ? `${d.player} recovers` : "Out of bounds";
+    case "drop": return "Dropped";
+    case "broken_up": return "Broken up";
+    case "batted": return "Batted at the line";
+    case "throw_away": return "Thrown away";
+    case "broken_tackle": return "Breaks a tackle";
+    case "missed_tackle": return d.player ? `${d.player} misses` : "Missed tackle";
+    case "tackled": return d.player ? `Tackled by ${d.player}` : "Tackled";
+    case "ran_out": return "Out of bounds";
+    case "touchdown": return "Touchdown";
+    case "kick": return { punt: "Punt", field_goal: "The kick is up", kickoff: "Kickoff", onside: "Onside kick" }[d.type];
+    case "kick_caught": return "Caught";
+    case "kick_landed": return "The kick lands";
+    case "kick_blocked": return "Blocked";
+    case "muff": return "Muffed";
+    case "return": return "Running it back";
+    case "field_goal": return "Good";
+    case "missed": return `No good, ${d.why}`;
+    case "downed": return "Downed";
+  }
+  return "";
+}
+function caption(p) {
+  let said = "";
+  for (const [t, kind, d] of p.events || []) { if (t > time + 1e-6) break; said = words(kind, d) || said; }
+  return said || p.situation || "Ready";
+}
+
+// --- the list and the box score ---------------------------------------------
+function drawList() {
+  const shown = everything ? plays.length - 1 : seen, box = $("list");
+  if (box.dataset.shown !== `${shown}`) {
+    box.dataset.shown = shown; box.replaceChildren();
+    let drive = null;
+    for (let i = 0; i <= shown; i++) {
+      const p = plays[i], key = p.phase === "play" ? p.offense : drive;
+      if (p.phase !== "play") drive = null;
+      else if (drive !== key) {
+        drive = key; const h = document.createElement("h3");
+        h.textContent = `${DATA.names[p.offense]} ball, ${scoreBefore(i).join("–")}`; box.append(h);
+      }
+      const b = document.createElement("button"), s = document.createElement("small"), t = document.createElement("span");
+      b.style.setProperty("--c", DATA.colors[p.offense]); b.dataset.i = i;
+      s.textContent = `${p.quarter === 5 ? "OT" : "Q" + p.quarter} ${clockText(p.clock)}${p.situation ? "  " + p.situation : ""}`;
+      t.className = p.highlight ? "big" : ""; b.append(s, t); box.append(b);
+    }
+  }
+  box.querySelectorAll("button").forEach(b => {
+    const i = +b.dataset.i, p = plays[i];
+    b.setAttribute("aria-current", i === now);
+    // The play being watched keeps its result to itself until it is over.
+    const known = everything || i < seen || (i === now && finished());
+    const text = known ? capital(p.text) : i === now ? "Now playing" : "Not watched to the end";
+    if (b.lastChild.textContent !== text) b.lastChild.textContent = text;
+    if (i === now) { const r = b.offsetTop - box.offsetTop;
+      if (r < box.scrollTop || r + b.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = r - box.clientHeight / 2; }
+  });
+  $("more").textContent = everything ? "Hide what is to come" : "Show the whole game";
+}
+function drawStats() {
+  const i = finished() ? now : now - 1, rows = i >= 0 ? DATA.stats[i] : null, box = $("stats");
+  box.replaceChildren();
+  if (!rows) { box.textContent = "The box score fills in as the game is played."; return; }
+  const table = document.createElement("table"), head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const n of ["", HOME, AWAY]) { const c = document.createElement("th"); c.scope = "col"; c.textContent = n; head.append(c); }
+  rows.forEach((r, k) => {
+    const tr = body.insertRow(), c = document.createElement("th"); c.scope = "row"; c.textContent = DATA.rows[k]; tr.append(c);
+    for (const v of r) tr.insertCell().textContent = v;
+  });
+  box.append(table);
+}
+
+// --- the field --------------------------------------------------------------
+let size = { w: 0, h: 0, scale: 10, yards: 80 };
+function resize() {
+  const w = canvas.clientWidth, dpr = window.devicePixelRatio || 1;
+  // Leave room for the scoreboard and the buttons, so nothing needs scrolling.
+  const fit = Math.max(6.5, (innerHeight - 205) / (W + 2 * MARGIN));
+  const scale = Math.min(w / Math.max(46, Math.min(84, w / 11)), fit), yards = w / scale, h = Math.round((W + 2 * MARGIN) * scale);
+  if (size.w === w && canvas.height === Math.round(h * dpr)) return;
+  size = { w, h, scale, yards }; canvas.style.height = h + "px";
+  canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+// Plays are stored with the offense going toward 100. Turn them when that team is going left.
+const turnX = (p, x) => goesRight(p) ? x : 100 - x, turnY = (p, y) => goesRight(p) ? y : W - y;
+const X = x => (x - camera) * size.scale + size.w / 2, Y = y => size.h - (y + MARGIN) * size.scale;
+
+function positions(p) {
+  const f = p.frames, at = Math.min(time / STEP, f.length - 1), i = Math.floor(at + 1e-6), k = Math.max(0, at - i);
+  const a = f[i], b = f[Math.min(i + 1, f.length - 1)], v = n => (a[n] + (b[n] - a[n]) * k) / 10, m = p.labels.length;
+  return { men: p.labels.map((_, j) => [turnX(p, v(2 * j)), turnY(p, v(2 * j + 1))]),
+    ball: [turnX(p, v(2 * m)), turnY(p, v(2 * m + 1)), v(2 * m + 2)] };
+}
+function text(s, x, y, px, color, weight = 600) {
+  g.font = `${weight} ${px}px system-ui, sans-serif`; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(s, x, y);
+}
+function dot(x, y, r, fill) { g.fillStyle = fill; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+
+function drawField(p) {
+  const s = size.scale, top = Y(W), tall = W * s;
+  g.fillStyle = "#376c49"; g.fillRect(0, 0, size.w, size.h);
+  for (let x = 0; x < 100; x += 10) { g.fillStyle = x % 20 ? "#3f7a53" : "#44805a"; g.fillRect(X(x), top, 10 * s + 1, tall); }
+  // Each team's name is in the end zone it defends.
+  const homeRight = p.quarter % 2 === 1;
+  for (const [x, team] of [[-10, homeRight ? 0 : 1], [100, homeRight ? 1 : 0]]) {
+    g.fillStyle = DATA.colors[team]; g.fillRect(X(x), top, 10 * s, tall);
+    g.save(); g.translate(X(x + 5), Y(W / 2)); g.rotate(x < 0 ? -Math.PI / 2 : Math.PI / 2);
+    text(DATA.names[team].toUpperCase(), 0, 0, 5.2 * s, inkOn(DATA.colors[team]), 700); g.restore();
+  }
+  g.fillStyle = "rgba(255,255,255,.45)";
+  for (let x = 5; x < 100; x += 5) g.fillRect(X(x) - 0.75, top, 1.5, tall);
+  for (let x = 1; x < 100; x++) for (const y of [0.4, 23.6, 29.8, W - 1]) g.fillRect(X(x) - 0.5, Y(y) - 0.6 * s, 1, 0.6 * s);
+  g.fillStyle = "#fff";
+  for (const x of [0, 100]) g.fillRect(X(x) - 1.5, top, 3, tall);
+  g.strokeStyle = "#fff"; g.lineWidth = 3; g.strokeRect(X(-10), top, 120 * s, tall);
+  for (let x = 10; x < 100; x += 10) for (const y of [6, W - 6]) text(String(Math.min(x, 100 - x)), X(x), Y(y), 2.6 * s, "rgba(255,255,255,.75)");
+  // Uprights stand on the back line.
+  g.strokeStyle = "#ffd84a"; g.lineWidth = 4;
+  for (const x of [-10, 110]) { g.beginPath(); g.moveTo(X(x), Y(W / 2 - 3.08)); g.lineTo(X(x), Y(W / 2 + 3.08)); g.stroke(); }
+  g.fillStyle = "#7fc0ff"; g.fillRect(X(turnX(p, p.line)) - 1.5, top, 3, tall);
+  if (p.togo !== null && p.togo < 99.5) { g.fillStyle = "#ffe14d"; g.fillRect(X(turnX(p, p.togo)) - 1.5, top, 3, tall); }
+}
+
+function draw(dt) {
+  resize();
+  const p = play(), at = p.frames ? positions(p) : null;
+  const focus = at ? at.ball[0] : turnX(p, p.line), half = size.yards / 2;
+  const want = half * 2 >= 124 ? 50 : Math.max(half - 12, Math.min(112 - half, focus + (goesRight(p) ? 4 : -4)));
+  camera = camera === null ? want : camera + (want - camera) * Math.min(1, dt * 3.5);
+  drawField(p);
+  if (!at) return;
+  const s = size.scale, r = Math.max(6, 0.88 * s);
+  // Whoever is nearest the ball goes on top of the pile.
+  const far = j => Math.hypot(at.men[j][0] - at.ball[0], at.men[j][1] - at.ball[1]);
+  const order = at.men.map((_, j) => j).sort((a, b) => far(b) - far(a));
+  order.forEach(j => {
+    const [x, y] = at.men[j], c = DATA.colors[p.teams[j]];
+    dot(X(x), Y(y), r + 1.5, bright(c) > 0.6 ? "#14181a" : "#fff"); dot(X(x), Y(y), r, c);
+    if (p.labels[j]) text(p.labels[j], X(x), Y(y) + 0.5, r * (p.labels[j].length > 2 ? 0.78 : 0.95), inkOn(c));
+  });
+  const [cx, cy, h] = at.ball, up = Math.max(0, h - 1.2), held = up < 0.05 && far(order.at(-1)) < 0.9;
+  const bx = cx + (held ? 0.75 : 0), by = cy - (held ? 0.65 : 0);     // tucked at his side, not over his label
+  if (up > 0.3) dot(X(bx), Y(by), 0.3 * s, "rgba(0,0,0,.35)");
+  g.save(); g.translate(X(bx), Y(by) - up * 0.45 * s); const big = 1 + Math.min(1.2, up * 0.08);
+  g.fillStyle = "#7a3b12"; g.strokeStyle = "#fff"; g.lineWidth = 1.2;
+  g.beginPath(); g.ellipse(0, 0, 0.62 * s * big, 0.4 * s * big, 0, 0, 7); g.fill(); g.stroke(); g.restore();
+}
+
+// --- playback ---------------------------------------------------------------
+function following(i) {
+  if (!$("only").checked) return i + 1;
+  let n = i + 1; while (n < plays.length && !plays[n].highlight) n++;
+  return n;
+}
+function advance(dt) {
+  const before = finished(); time += dt * $("speed").value;
+  if (finished() && !before) { drawList(); drawStats(); }
+  if (time >= length(play()) + HOLD) {
+    const n = following(now);
+    if (n < plays.length) show(n); else { playing = false; time = length(play()); }
+  }
+}
+function tick(ms) {
+  const dt = Math.min(0.1, (ms - last) / 1000); last = ms;
+  if (playing) advance(dt);
+  drawBoard(); draw(dt); requestAnimationFrame(tick);
+}
+function toggle() {
+  if (!playing && now === plays.length - 1 && finished()) show($("only").checked ? following(-1) : 0);
+  playing = !playing;
+}
+$("play").onclick = toggle;
+$("next").onclick = () => { const n = following(now); if (n < plays.length) show(n); };
+$("prev").onclick = () => {
+  if (time > 1 && !finished()) { show(now); return; }
+  let n = now - 1; if ($("only").checked) while (n >= 0 && !plays[n].highlight) n--;
+  if (n >= 0) show(n);
+};
+$("seek").oninput = e => { playing = false; time = e.target.value * length(play()); drawList(); drawStats(); };
+$("list").onclick = e => { const b = e.target.closest("button"); if (b) show(+b.dataset.i); };
+$("more").onclick = () => { everything = !everything; drawList(); };
+for (const [tab, panel, other, hide] of [["tabPlays", "plays", "tabStats", "stats"], ["tabStats", "stats", "tabPlays", "plays"]])
+  $(tab).onclick = () => { $(panel).hidden = false; $(hide).hidden = true;
+    $(tab).setAttribute("aria-selected", true); $(other).setAttribute("aria-selected", false); };
+addEventListener("keydown", e => {
+  if (!(e.target instanceof Element)) return;
+  if (e.target.matches("input, select, button") && e.key === " " || e.target.matches("input[type=range], select")) return;
+  if (e.key === " ") { e.preventDefault(); toggle(); }
+  if (e.key === "ArrowRight") $("next").click();
+  if (e.key === "ArrowLeft") $("prev").click();
+});
+show(0); requestAnimationFrame(tick);
+</script></body></html>
